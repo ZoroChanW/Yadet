@@ -1,0 +1,79 @@
+name: build
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", "LICENSE"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --release -p yadet-core
+      - run: cargo build --release -p yadet
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yadet-windows
+          path: target/release/yadet.exe
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+      - run: cargo install cargo-ndk --locked
+      - name: Build the Rust library
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          cargo ndk -t arm64-v8a -t armeabi-v7a -P 26 -o android/app/src/main/jniLibs build --release -p yadet-core
+      - name: Build the APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.YADET_KEYSTORE_BASE64 }}
+          YADET_KEYSTORE_PASSWORD: ${{ secrets.YADET_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/yadet.jks"
+            export YADET_KEYSTORE_FILE="$RUNNER_TEMP/yadet.jks"
+          else
+            echo "::warning::No signing secret; using a temporary debug key."
+          fi
+          gradle -p android assembleRelease
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yadet-android
+          path: android/app/build/outputs/apk/release/app-release.apk
+
+  release:
+    needs: [windows, android]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+          path: dist
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v0.1.${{ github.run_number }}
+        run: |
+          mv dist/app-release.apk dist/Yadet-android.apk
+          mv dist/yadet.exe dist/Yadet-windows.exe
+          gh release create "$TAG" dist/Yadet-android.apk dist/Yadet-windows.exe \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Yadet $TAG" --generate-notes

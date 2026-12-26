@@ -1,0 +1,8 @@
+target/
+*.apk
+android/.gradle/
+android/app/build/
+android/app/src/main/jniLibs/
+local.properties
+*.jks
+*.keystore

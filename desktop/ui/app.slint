@@ -1,0 +1,363 @@
+// Slint has no automatic right-to-left layout, so every row lists its
+// children from left to right in mirrored order: the first item read is last.
+import { LineEdit, ScrollView, TextEdit } from "std-widgets.slint";
+import "../assets/Vazirmatn-Regular.ttf";
+import "../assets/Vazirmatn-Bold.ttf";
+
+global Theme {
+    out property <color> bg: #14121a;
+    out property <color> panel: #1d1a26;
+    out property <color> card: #262232;
+    out property <color> line: #353044;
+    out property <color> text: #f4f1fa;
+    out property <color> dim: #9d96b0;
+    out property <color> accent: #ff7a70;
+    out property <color> accent-soft: #3d2730;
+}
+
+export struct Friend { id: string, name: string, initial: string, subtitle: string, countdown: string, today: bool, soon: bool, acked: bool }
+
+component Label inherits Text {
+    color: Theme.text;
+    horizontal-alignment: right;
+    vertical-alignment: center;
+}
+component Hint inherits Label { color: Theme.dim; font-size: 12px; wrap: word-wrap; }
+component Title inherits Label { font-size: 22px; font-weight: 700; }
+
+component Btn inherits Rectangle {
+    in property <string> text;
+    in property <bool> primary;
+    in property <bool> selected;
+    callback clicked;
+    height: 36px;
+    min-width: label.preferred-width + 28px;
+    border-radius: 10px;
+    background: root.primary ? Theme.accent : root.selected ? Theme.accent-soft : ta.has-hover ? Theme.line : Theme.card;
+    border-width: root.selected ? 1px : 0px;
+    border-color: Theme.accent;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+    label := Text {
+        text: root.text;
+        color: root.primary ? #241016 : Theme.text;
+        font-weight: root.primary ? 700 : 400;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+component Card inherits Rectangle {
+    background: Theme.panel;
+    border-radius: 14px;
+    vertical-stretch: 0;
+    VerticalLayout {
+        padding: 16px;
+        spacing: 10px;
+        @children
+    }
+}
+
+component Field inherits VerticalLayout {
+    in property <string> label;
+    in-out property <string> value <=> edit.text;
+    in property <string> placeholder;
+    in property <bool> ltr;
+    in property <InputType> input-type: text;
+    spacing: 4px;
+    Hint { text: root.label; }
+    edit := LineEdit {
+        placeholder-text: root.placeholder;
+        input-type: root.input-type;
+        horizontal-alignment: root.ltr ? left : right;
+        accessible-label: root.label;
+    }
+}
+
+export component App inherits Window {
+    title: "یادت باشه";
+    preferred-width: 920px;
+    preferred-height: 660px;
+    min-width: 760px;
+    min-height: 520px;
+    background: Theme.bg;
+    default-font-family: "Vazirmatn";
+    default-font-size: 14px;
+
+    in-out property <int> page: 0;
+    in property <[Friend]> friends;
+    in property <string> today;
+    in-out property <string> status;
+
+    // Person form
+    in-out property <string> p-id;
+    in-out property <string> p-name;
+    in-out property <string> p-day;
+    in-out property <int> p-month: 1;
+    in-out property <string> p-year;
+    in-out property <string> p-note;
+    in-out property <bool> p-gregorian;
+    in property <[string]> months;
+
+    // Settings
+    in-out property <[bool]> offsets: [false, false, true, false, true, true];
+    in-out property <string> time;
+    in-out property <string> nag;
+    in-out property <bool> autostart;
+    in-out property <bool> tg-on;
+    in-out property <string> tg-token;
+    in-out property <string> tg-chat;
+    in-out property <string> tg-proxy;
+    in-out property <bool> sms-on;
+    in-out property <bool> sms-post;
+    in-out property <string> sms-url;
+    in-out property <string> sms-headers;
+    in-out property <string> sms-body;
+    in-out property <string> sms-to;
+
+    // Sync
+    in property <string> code;
+    in property <string> address;
+
+    callback new-person();
+    callback edit(string);
+    callback remove(string);
+    callback ack(string);
+    callback save-person();
+    callback set-calendar(bool);
+    callback save-settings();
+    callback test-telegram();
+    callback find-chat();
+    callback test-sms();
+    callback preset-kavenegar();
+    callback renew-code();
+
+    property <string> confirm-id;
+
+    HorizontalLayout {
+        // Content on the left, navigation on the right.
+        VerticalLayout {
+            padding: 20px;
+            spacing: 14px;
+
+            if root.page == 0: VerticalLayout {
+                spacing: 14px;
+                HorizontalLayout {
+                    spacing: 12px;
+                    Btn { text: "+ تولد جدید"; primary: true; width: 130px; clicked => { root.new-person(); } }
+                    Rectangle { }
+                    VerticalLayout {
+                        Title { text: "تولدهای پیش رو"; }
+                        Hint { text: "امروز " + root.today; }
+                    }
+                }
+                if root.friends.length == 0: Label {
+                    text: "هنوز کسی ثبت نشده.\nاولین تولد رو اضافه کن 🎂";
+                    color: Theme.dim;
+                    horizontal-alignment: center;
+                }
+                if root.friends.length > 0: ScrollView {
+                    VerticalLayout {
+                        alignment: start;
+                        spacing: 8px;
+                        for f in root.friends: Rectangle {
+                            height: 68px;
+                            border-radius: 14px;
+                            background: f.today ? Theme.accent-soft : Theme.panel;
+                            border-width: f.today ? 1px : 0px;
+                            border-color: Theme.accent;
+                            HorizontalLayout {
+                                padding: 12px;
+                                spacing: 10px;
+                                Btn {
+                                    width: 70px;
+                                    text: root.confirm-id == f.id ? "مطمئنی؟" : "حذف";
+                                    selected: root.confirm-id == f.id;
+                                    clicked => {
+                                        if (root.confirm-id == f.id) { root.remove(f.id); root.confirm-id = ""; }
+                                        else { root.confirm-id = f.id; }
+                                    }
+                                }
+                                Btn { width: 70px; text: "ویرایش"; clicked => { root.edit(f.id); } }
+                                if f.today && !f.acked: Btn { width: 80px; text: "دیدم ✓"; primary: true; clicked => { root.ack(f.id); } }
+                                Label {
+                                    width: 100px;
+                                    text: f.countdown;
+                                    horizontal-alignment: left;
+                                    color: f.soon ? Theme.accent : Theme.dim;
+                                    font-weight: f.soon ? 700 : 400;
+                                }
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    alignment: center;
+                                    Label { text: f.name; font-weight: 700; font-size: 16px; overflow: elide; }
+                                    Hint { text: f.subtitle; wrap: no-wrap; }
+                                }
+                                Rectangle {
+                                    width: 44px;
+                                    height: 44px;
+                                    border-radius: 22px;
+                                    background: f.soon ? Theme.accent : Theme.line;
+                                    Text { text: f.initial; color: f.soon ? #241016 : Theme.text; font-size: 18px; font-weight: 700; }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if root.page == 1: VerticalLayout {
+                alignment: start;
+                spacing: 14px;
+                Title { text: root.p-id == "" ? "تولد جدید" : "ویرایش"; }
+                Card {
+                    Field { label: "اسم"; value <=> root.p-name; }
+                    HorizontalLayout {
+                        alignment: end;
+                        spacing: 8px;
+                        Btn { text: "میلادی"; selected: root.p-gregorian; clicked => { root.set-calendar(true); } }
+                        Btn { text: "شمسی"; selected: !root.p-gregorian; clicked => { root.set-calendar(false); } }
+                    }
+                    Hint { text: "ماه تولد"; }
+                    GridLayout {
+                        spacing: 6px;
+                        for m[i] in root.months: Btn {
+                            row: i / 4;
+                            col: 3 - mod(i, 4);
+                            text: m;
+                            selected: root.p-month == i + 1;
+                            clicked => { root.p-month = i + 1; }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        Field { label: "سال (اختیاری)"; value <=> root.p-year; }
+                        Field { label: "روز"; value <=> root.p-day; }
+                    }
+                    Field { label: "یادداشت (مثلاً ایده‌ی کادو)"; value <=> root.p-note; }
+                }
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 8px;
+                    Btn { text: "انصراف"; clicked => { root.page = 0; } }
+                    Btn { text: "ذخیره"; primary: true; width: 120px; clicked => { root.save-person(); } }
+                }
+            }
+
+            if root.page == 2: ScrollView {
+                VerticalLayout {
+                    alignment: start;
+                    spacing: 14px;
+                    padding-right: 14px;
+                    Title { text: "اطلاع‌رسانی"; }
+                    Card {
+                        Hint { text: "کی خبر بدم؟"; }
+                        HorizontalLayout {
+                            alignment: end;
+                            spacing: 6px;
+                            for t[i] in ["۳۰ روز قبل", "۱۴ روز قبل", "یک هفته قبل", "۳ روز قبل", "روز قبل", "روز تولد"]: Btn {
+                                text: t;
+                                selected: root.offsets[i];
+                                clicked => { root.offsets[i] = !root.offsets[i]; }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            Field { label: "تکرار روز تولد، هر چند ساعت (۰ = خاموش)"; value <=> root.nag; }
+                            Field { label: "ساعت اعلان"; value <=> root.time; placeholder: "09:00"; ltr: true; }
+                        }
+                        HorizontalLayout {
+                            alignment: end;
+                            Btn { text: "اجرای خودکار با روشن شدن ویندوز"; selected: root.autostart; clicked => { root.autostart = !root.autostart; } }
+                        }
+                    }
+                    Card {
+                        HorizontalLayout {
+                            Btn { text: root.tg-on ? "روشن" : "خاموش"; selected: root.tg-on; width: 80px; clicked => { root.tg-on = !root.tg-on; } }
+                            Label { text: "بات تلگرام"; font-weight: 700; font-size: 16px; }
+                        }
+                        Hint { text: "از BotFather@ یه بات بساز، توکنش رو بذار، یه پیام به بات بده و «پیدا کردن chat id» رو بزن."; }
+                        Field { label: "توکن"; value <=> root.tg-token; ltr: true; input-type: password; }
+                        Field { label: "chat id"; value <=> root.tg-chat; ltr: true; }
+                        Field { label: "پروکسی (اختیاری)"; value <=> root.tg-proxy; placeholder: "socks5://127.0.0.1:10808"; ltr: true; }
+                        HorizontalLayout {
+                            alignment: end;
+                            spacing: 8px;
+                            Btn { text: "پیام آزمایشی"; clicked => { root.test-telegram(); } }
+                            Btn { text: "پیدا کردن chat id"; clicked => { root.find-chat(); } }
+                        }
+                    }
+                    Card {
+                        HorizontalLayout {
+                            Btn { text: root.sms-on ? "روشن" : "خاموش"; selected: root.sms-on; width: 80px; clicked => { root.sms-on = !root.sms-on; } }
+                            Label { text: "پنل پیامکی"; font-weight: 700; font-size: 16px; }
+                        }
+                        Hint { text: "آدرس API پنل خودت رو بذار. ‏{to} شماره‌ی تو و ‏{message} متن یادآوری می‌شه."; }
+                        HorizontalLayout {
+                            alignment: end;
+                            spacing: 8px;
+                            Btn { text: "نمونه‌ی کاوه‌نگار"; clicked => { root.preset-kavenegar(); } }
+                            Btn { text: "POST"; selected: root.sms-post; clicked => { root.sms-post = true; } }
+                            Btn { text: "GET"; selected: !root.sms-post; clicked => { root.sms-post = false; } }
+                        }
+                        Field { label: "آدرس (URL)"; value <=> root.sms-url; ltr: true; }
+                        Field { label: "شماره‌ی خودت"; value <=> root.sms-to; ltr: true; }
+                        Hint { text: "هدرها (هر خط یکی، اختیاری)"; }
+                        TextEdit { height: 60px; text <=> root.sms-headers; }
+                        Hint { text: "بدنه‌ی درخواست (فقط POST)"; }
+                        TextEdit { height: 80px; text <=> root.sms-body; wrap: word-wrap; }
+                        HorizontalLayout {
+                            alignment: end;
+                            Btn { text: "پیامک آزمایشی"; clicked => { root.test-sms(); } }
+                        }
+                    }
+                    HorizontalLayout {
+                        alignment: end;
+                        Btn { text: "ذخیره‌ی تنظیمات"; primary: true; width: 160px; clicked => { root.save-settings(); } }
+                    }
+                }
+            }
+
+            if root.page == 3: VerticalLayout {
+                alignment: start;
+                spacing: 14px;
+                Title { text: "همگام‌سازی با گوشی"; }
+                Card {
+                    Hint { text: "گوشی و پی‌سی روی یه وای‌فای باشن و این برنامه باز باشه. کد زیر رو یک بار توی گوشی وارد کن؛ بعدش خودکار همگام می‌شه."; }
+                    Label { text: root.code; font-size: 28px; font-weight: 700; horizontal-alignment: center; color: Theme.accent; }
+                    Label { text: "IP این کامپیوتر: " + root.address; horizontal-alignment: center; }
+                    Hint { text: "فقط لیست تولدها منتقل می‌شه (رمزنگاری‌شده). توکن و تنظیمات پیامک منتقل نمی‌شن."; }
+                    HorizontalLayout {
+                        alignment: end;
+                        Btn { text: "ساخت کد جدید"; clicked => { root.renew-code(); } }
+                    }
+                }
+            }
+
+            if root.status != "": Rectangle {
+                height: 40px;
+                vertical-stretch: 0;
+                border-radius: 10px;
+                background: Theme.card;
+                Label { x: 12px; width: parent.width - 24px; text: root.status; overflow: elide; }
+                TouchArea { clicked => { root.status = ""; } }
+            }
+        }
+
+        Rectangle {
+            width: 180px;
+            background: Theme.panel;
+            VerticalLayout {
+                padding: 14px;
+                spacing: 6px;
+                alignment: start;
+                Label { text: "یادت باشه 🎂"; font-size: 20px; font-weight: 700; height: 48px; }
+                Btn { text: "تولدها"; selected: root.page == 0 || root.page == 1; clicked => { root.page = 0; } }
+                Btn { text: "اطلاع‌رسانی"; selected: root.page == 2; clicked => { root.page = 2; } }
+                Btn { text: "همگام‌سازی"; selected: root.page == 3; clicked => { root.page = 3; } }
+            }
+        }
+    }
+}

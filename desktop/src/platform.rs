@@ -1,0 +1,132 @@
+//! Notifications everywhere; tray and autostart on Windows.
+use crate::App;
+use slint::ComponentHandle;
+
+#[cfg(windows)]
+const APP_ID: &str = "Zoro.Yadet";
+
+pub fn notify(title: &str, body: &str) {
+    let mut n = notify_rust::Notification::new();
+    n.appname("یادت باشه").summary(title).body(body);
+    #[cfg(windows)]
+    n.app_id(APP_ID);
+    let _ = n.show();
+}
+
+#[cfg(windows)]
+mod imp {
+    use super::*;
+    use tray_icon::menu::{Menu, MenuEvent, MenuItem};
+    use tray_icon::{Icon, MouseButton, TrayIconBuilder, TrayIconEvent};
+    use winreg::enums::{HKEY_CURRENT_USER, KEY_SET_VALUE};
+    use winreg::RegKey;
+
+    const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+    const NAME: &str = "Yadet";
+
+    /// Lets toasts carry the app's own name instead of another program's.
+    pub fn register() {
+        let path = format!(r"Software\Classes\AppUserModelId\{APP_ID}");
+        if let Ok((key, _)) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(path) {
+            let _ = key.set_value("DisplayName", &"یادت باشه");
+        }
+    }
+
+    pub fn autostart_enabled() -> bool {
+        RegKey::predef(HKEY_CURRENT_USER)
+            .open_subkey(RUN)
+            .and_then(|k| k.get_value::<String, _>(NAME))
+            .is_ok()
+    }
+
+    pub fn set_autostart(on: bool) -> Result<(), String> {
+        let run = || -> std::io::Result<()> {
+            let key = RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags(RUN, KEY_SET_VALUE)?;
+            if on {
+                let exe = std::env::current_exe()?;
+                key.set_value(NAME, &format!("\"{}\" --hidden", exe.display()))
+            } else {
+                match key.delete_value(NAME) {
+                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+                    _ => Ok(()),
+                }
+            }
+        };
+        run().map_err(|e| format!("اجرای خودکار تنظیم نشد: {e}"))
+    }
+
+    /// A coral disc, drawn here so there is no icon file to ship.
+    fn icon() -> Icon {
+        let rgba = (0..32 * 32)
+            .flat_map(|i| {
+                let (x, y) = ((i % 32) as f32 - 15.5, (i / 32) as f32 - 15.5);
+                let a = if x * x + y * y <= 225.0 { 255 } else { 0 };
+                [255, 122, 112, a]
+            })
+            .collect();
+        Icon::from_rgba(rgba, 32, 32).expect("32x32 icon")
+    }
+
+    pub fn run(ui: &App, hidden: bool) -> Result<(), Box<dyn std::error::Error>> {
+        let menu = Menu::new();
+        let open = MenuItem::new("باز کردن", true, None);
+        let quit = MenuItem::new("خروج", true, None);
+        menu.append(&open)?;
+        menu.append(&quit)?;
+        let (open_id, quit_id) = (open.id().clone(), quit.id().clone());
+        let _tray = TrayIconBuilder::new()
+            .with_menu(Box::new(menu))
+            .with_menu_on_left_click(false)
+            .with_tooltip("یادت باشه")
+            .with_icon(icon())
+            .build()?;
+
+        // Closing the window keeps reminders running in the tray.
+        ui.window().on_close_requested(|| slint::CloseRequestResponse::HideWindow);
+        let weak = ui.as_weak();
+        let timer = slint::Timer::default();
+        timer.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(200), move || {
+            let mut show = false;
+            while let Ok(e) = MenuEvent::receiver().try_recv() {
+                if e.id == quit_id {
+                    let _ = slint::quit_event_loop();
+                }
+                show |= e.id == open_id;
+            }
+            while let Ok(e) = TrayIconEvent::receiver().try_recv() {
+                show |= matches!(e, TrayIconEvent::DoubleClick { button: MouseButton::Left, .. });
+            }
+            if let (true, Some(ui)) = (show, weak.upgrade()) {
+                let _ = ui.show();
+                ui.window().set_minimized(false);
+            }
+        });
+        if !hidden {
+            ui.show()?;
+        }
+        slint::run_event_loop_until_quit()?;
+        Ok(())
+    }
+}
+
+#[cfg(not(windows))]
+mod imp {
+    use super::*;
+
+    pub fn register() {}
+
+    pub fn autostart_enabled() -> bool {
+        false
+    }
+
+    pub fn set_autostart(_on: bool) -> Result<(), String> {
+        Ok(())
+    }
+
+    pub fn run(ui: &App, _hidden: bool) -> Result<(), Box<dyn std::error::Error>> {
+        ui.run()?;
+        Ok(())
+    }
+}
+
+pub use imp::{autostart_enabled, register, run, set_autostart};

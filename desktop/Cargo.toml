@@ -1,0 +1,17 @@
+[package]
+name = "yadet"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+yadet-core = { path = "../core" }
+slint = "1.19"
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+notify-rust = "4"
+
+[target.'cfg(windows)'.dependencies]
+tray-icon = { version = "0.21", default-features = false }
+winreg = "0.55"
+
+[build-dependencies]
+slint-build = "1.19"
