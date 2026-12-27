@@ -2,10 +2,10 @@
 use chrono::NaiveDateTime;
 use serde_json::{json, Value};
 
-use crate::model::{Person, Settings, Sms, Telegram};
+use crate::model::{Person, Settings, Sms, Telegram, UiPrefs};
 use crate::reminder::{self, Reminder, LOCAL, SMS, TELEGRAM};
 use crate::store::{self, Store};
-use crate::{notify, sync};
+use crate::{jalali, notify, sync};
 
 /// Returns the on-device notifications due now and marks them delivered.
 pub fn take_local(store: &Store, now: NaiveDateTime) -> Result<Vec<Reminder>, String> {
@@ -51,7 +51,7 @@ pub fn send_remote(store: &Store, now: NaiveDateTime) -> Result<Vec<String>, Str
     Ok(errors)
 }
 
-const TEST_TEXT: &str = "✅ پیام آزمایشی از «یادت باشه»";
+pub const TEST_TEXT: &str = "پیام آزمایشی از «یادت باشه»";
 
 fn arg<T: serde::de::DeserializeOwned>(v: &Value, key: &str) -> Result<T, String> {
     serde_json::from_value(v[key].clone()).map_err(|e| format!("{key}: {e}"))
@@ -83,13 +83,28 @@ fn run(store: &Store, req: &Value) -> Result<Value, String> {
         }
         "get_config" => {
             let d = store.read()?;
-            json!({ "settings": d.settings, "sync": d.sync })
+            json!({ "settings": d.settings, "sync": d.sync, "ui": d.ui })
         }
         "save_settings" => {
             let s: Settings = arg(req, "settings")?;
             store.update(|d| d.settings = s)?;
             Value::Null
         }
+        "set_ui" => {
+            let ui: UiPrefs = arg(req, "ui")?;
+            store.update(|d| d.ui = ui)?;
+            Value::Null
+        }
+        "month" => {
+            let d = store.read()?;
+            let today = now()?.date();
+            let (ty, tm, _) = jalali::from_gregorian(today);
+            // Zero or missing means the current month.
+            let year = req["year"].as_i64().filter(|&y| y != 0).map_or(ty, |y| y as i32);
+            let month = req["month"].as_u64().filter(|&m| m != 0).map_or(tm, |m| m as u32);
+            json!(reminder::month_view(&d, year, month, today))
+        }
+        "greeting" => json!(reminder::greeting(&text("name"), store::now_ms() as usize)),
         "take_local" => json!(take_local(store, now()?)?),
         "send_remote" => json!(send_remote(store, now()?)?),
         "next_wake" => json!(reminder::next_wake(&store.read()?, now()?)),

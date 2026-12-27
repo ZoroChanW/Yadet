@@ -14,7 +14,8 @@ use crate::store::{merge, random_bytes, Store};
 
 pub const TCP_PORT: u16 = 47810;
 pub const UDP_PORT: u16 = 47811;
-const MAX_FRAME: u32 = 4 * 1024 * 1024;
+/// Room for a few thousand people with photos.
+const MAX_FRAME: u32 = 64 * 1024 * 1024;
 const ALPHABET: &[u8; 32] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
 /// 16 characters, 80 bits.

@@ -22,6 +22,8 @@ pub struct Person {
     /// Birth year in `calendar`; 0 when unknown.
     pub year: i32,
     pub note: String,
+    /// Small square JPEG, base64; empty = none. Travels with sync.
+    pub photo: String,
     /// Milliseconds since the epoch; the newer copy wins during sync.
     pub updated_at: i64,
     /// Tombstone, so that deletions reach the other device.
@@ -41,6 +43,9 @@ impl Person {
     pub fn validate(&self) -> Result<(), String> {
         if self.name.trim().is_empty() {
             return Err("اسم رو وارد کن".into());
+        }
+        if self.photo.len() > 300_000 {
+            return Err("عکس خیلی بزرگه".into());
         }
         let max = match (self.calendar, self.month) {
             (Calendar::Jalali, 1..=6) => 31,
@@ -154,9 +159,26 @@ pub struct SyncConfig {
     pub host: String,
 }
 
+pub const THEMES: [&str; 5] = ["coral", "ocean", "forest", "violet", "light"];
+
+/// Per-device look and sound.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(default)]
+pub struct UiPrefs {
+    pub theme: String,
+    pub sound: bool,
+}
+
+impl Default for UiPrefs {
+    fn default() -> Self {
+        UiPrefs { theme: THEMES[0].into(), sound: true }
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(default)]
 pub struct Data {
+    pub ui: UiPrefs,
     pub people: Vec<Person>,
     pub settings: Settings,
     pub sync: SyncConfig,

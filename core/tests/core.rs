@@ -194,3 +194,21 @@ fn sms_request_reaches_the_panel_as_configured() {
     assert!(request.starts_with("POST /send ") && request.contains("apikey: abc"), "{request}");
     assert!(request.ends_with(r#"{"to":"0912","text":"a \"b\"\nc"}"#), "{request}");
 }
+
+#[test]
+fn month_view_places_both_calendars_on_the_right_day() {
+    let mut d = one_person();
+    d.people.push(Person { calendar: Calendar::Gregorian, ..person("g", 12, 31, 0) });
+    let v = reminder::month_view(&d, 1405, 10, date("2026-12-26"));
+    // 1 Dey 1405 is Tuesday 22 December 2026.
+    assert_eq!((v.blanks, v.days.len()), (3, 30));
+    assert_eq!(v.days[9].people.len(), 2);
+    assert!(v.days[4].today);
+    assert_eq!(reminder::upcoming(&d, date("2026-12-26"))[0].weekday, "پنجشنبه");
+}
+
+#[test]
+fn old_data_files_still_load_with_default_look() {
+    let d: Data = serde_json::from_str(r#"{"people":[{"id":"a","name":"x","month":1,"day":1}]}"#).unwrap();
+    assert_eq!((d.ui.theme.as_str(), d.ui.sound, d.people[0].photo.as_str()), ("coral", true, ""));
+}

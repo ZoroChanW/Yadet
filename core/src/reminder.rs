@@ -1,5 +1,5 @@
 //! Decides what is due. Every function takes `now`, so it is testable.
-use chrono::{Duration, NaiveDate, NaiveDateTime};
+use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime};
 use serde::Serialize;
 
 use crate::jalali;
@@ -19,6 +19,68 @@ pub const GREGORIAN_MONTHS: [&str; 12] = [
     "ژانویه", "فوریه", "مارس", "آوریل", "مه", "ژوئن", "ژوئیه", "اوت", "سپتامبر", "اکتبر", "نوامبر",
     "دسامبر",
 ];
+
+const WEEKDAYS: [&str; 7] =
+    ["یکشنبه", "دوشنبه", "سه‌شنبه", "چهارشنبه", "پنجشنبه", "جمعه", "شنبه"];
+const SIGNS: [&str; 12] = [
+    "حمل", "ثور", "جوزا", "سرطان", "اسد", "سنبله", "میزان", "عقرب", "قوس", "جدی", "دلو", "حوت",
+];
+const GREETINGS: [&str; 5] = [
+    "{name} جان، تولدت مبارک! امیدوارم امسال پر از خبرهای خوب باشه.",
+    "تولدت مبارک {name}! همیشه بخندی و سالم باشی.",
+    "{name} عزیز، یه سال باحال‌تر شدی! تولدت مبارک.",
+    "مبارکه {name}! آرزو می‌کنم به هرچی می‌خوای برسی.",
+    "تولدت مبارک رفیق! {name}، خوشحالم که هستی.",
+];
+
+/// A ready-to-send congratulation; `pick` chooses which one.
+pub fn greeting(name: &str, pick: usize) -> String {
+    GREETINGS[pick % GREETINGS.len()].replace("{name}", name)
+}
+
+#[derive(Serialize, Clone, Debug)]
+pub struct DayCell {
+    pub day: u32,
+    pub today: bool,
+    pub people: Vec<Person>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+pub struct MonthView {
+    pub year: i32,
+    pub month: u32,
+    pub title: String,
+    /// Empty cells before day 1 in a week that starts on Saturday.
+    pub blanks: u32,
+    pub days: Vec<DayCell>,
+}
+
+/// One Jalali month with the birthdays that fall in it.
+pub fn month_view(data: &Data, year: i32, month: u32, today: NaiveDate) -> MonthView {
+    let year = year.clamp(1250, 1500);
+    let month = month.clamp(1, 12);
+    let first = jalali::to_gregorian(year, month, 1);
+    let mut days: Vec<DayCell> = (0..jalali::month_len(year, month))
+        .map(|i| DayCell {
+            day: i + 1,
+            today: first + Duration::days(i as i64) == today,
+            people: Vec::new(),
+        })
+        .collect();
+    for p in data.people.iter().filter(|p| !p.deleted && p.validate().is_ok()) {
+        let offset = (p.next_occurrence(first).0 - first).num_days() as usize;
+        if let Some(cell) = days.get_mut(offset) {
+            cell.people.push(p.clone());
+        }
+    }
+    MonthView {
+        year,
+        month,
+        title: format!("{} {}", JALALI_MONTHS[month as usize - 1], fa(year)),
+        blanks: (first.weekday().num_days_from_sunday() + 1) % 7,
+        days,
+    }
+}
 
 pub fn fa(s: impl ToString) -> String {
     s.to_string()
@@ -51,11 +113,14 @@ pub struct Upcoming {
     pub subtitle: String,
     pub countdown: String,
     pub acked: bool,
+    /// Weekday of the next birthday and the birth month's zodiac sign.
+    pub weekday: String,
+    pub sign: String,
 }
 
 pub fn countdown(days: i64) -> String {
     match days {
-        0 => "امروز 🎉".into(),
+        0 => "امروز".into(),
         1 => "فردا".into(),
         n => format!("{} روز دیگه", fa(n)),
     }
@@ -86,6 +151,9 @@ pub fn upcoming(data: &Data, today: NaiveDate) -> Vec<Upcoming> {
                 subtitle,
                 countdown: countdown(days_left),
                 acked: data.sent.contains(&ack_key(&p.id, occ)),
+                weekday: WEEKDAYS[occ.weekday().num_days_from_sunday() as usize].into(),
+                // Persian solar months coincide with the zodiac signs.
+                sign: SIGNS[jalali::from_gregorian(occ).1 as usize - 1].into(),
             }
         })
         .collect();
@@ -109,6 +177,7 @@ pub struct Reminder {
     pub title: String,
     pub body: String,
     pub today: bool,
+    pub name: String,
 }
 
 fn minutes(data: &Data) -> i64 {
@@ -136,9 +205,9 @@ fn nag_slots(data: &Data, day: NaiveDate) -> Vec<NaiveDateTime> {
 
 fn message(p: &Person, days: i64, age: Option<i32>) -> (String, String) {
     let title = match days {
-        0 => format!("🎂 امروز تولد {} است!", p.name),
-        1 => format!("🎁 فردا تولد {} است", p.name),
-        n => format!("📅 {} روز تا تولد {}", fa(n), p.name),
+        0 => format!("امروز تولد {} است!", p.name),
+        1 => format!("فردا تولد {} است", p.name),
+        n => format!("{} روز تا تولد {}", fa(n), p.name),
     };
     let mut body = date_label(p);
     if let Some(a) = age {
@@ -180,7 +249,14 @@ pub fn due(data: &Data, now: NaiveDateTime, channel: &str) -> Vec<Reminder> {
             continue;
         }
         let (title, body) = message(p, (occ - today).num_days(), age);
-        out.push(Reminder { key, person_id: p.id.clone(), title, body, today: is_today });
+        out.push(Reminder {
+            key,
+            person_id: p.id.clone(),
+            title,
+            body,
+            today: is_today,
+            name: p.name.clone(),
+        });
     }
     out
 }

@@ -1,21 +1,24 @@
 // Slint has no automatic right-to-left layout, so every row lists its
 // children from left to right in mirrored order: the first item read is last.
-import { LineEdit, ScrollView, TextEdit } from "std-widgets.slint";
+import { LineEdit, ScrollView, TextEdit, Palette } from "std-widgets.slint";
 import "../assets/Vazirmatn-Regular.ttf";
 import "../assets/Vazirmatn-Bold.ttf";
 
 global Theme {
-    out property <color> bg: #14121a;
-    out property <color> panel: #1d1a26;
-    out property <color> card: #262232;
-    out property <color> line: #353044;
-    out property <color> text: #f4f1fa;
-    out property <color> dim: #9d96b0;
-    out property <color> accent: #ff7a70;
-    out property <color> accent-soft: #3d2730;
+    in-out property <int> index;
+    out property <color> bg: [#14121a, #0d141f, #0f1613, #15101f, #f6f3f8][root.index];
+    out property <color> panel: [#1d1a26, #131e2e, #16211c, #1f172e, #ffffff][root.index];
+    out property <color> card: [#262232, #1b2a40, #1f2f27, #2a2040, #ece7f1][root.index];
+    out property <color> line: [#353044, #283a56, #2d4237, #3a2d57, #dbd3e2][root.index];
+    out property <color> text: [#f4f1fa, #eef5ff, #eef7f1, #f6f0ff, #231d2e][root.index];
+    out property <color> dim: [#9d96b0, #8ea3bf, #8fab9b, #a797c2, #6f667f][root.index];
+    out property <color> accent: [#ff7a70, #4fb6ff, #5fd08a, #b78bff, #e0486b][root.index];
+    out property <color> accent-soft: [#3d2730, #17334d, #1d3d2b, #35235a, #fbdfe6][root.index];
+    out property <color> on-accent: [#241016, #04182a, #062012, #1c0b36, #ffffff][root.index];
 }
 
-export struct Friend { id: string, name: string, initial: string, subtitle: string, countdown: string, today: bool, soon: bool, acked: bool }
+export struct Friend { id: string, name: string, initial: string, subtitle: string, countdown: string, today: bool, soon: bool, acked: bool, photo: image, has-photo: bool }
+export struct Day { number: string, today: bool, count: int, more: string, name: string, initial: string, photo: image, has-photo: bool }
 
 component Label inherits Text {
     color: Theme.text;
@@ -27,26 +30,63 @@ component Title inherits Label { font-size: 22px; font-weight: 700; }
 
 component Btn inherits Rectangle {
     in property <string> text;
+    in property <image> icon;
+    in property <bool> has-icon;
     in property <bool> primary;
     in property <bool> selected;
     callback clicked;
     height: 36px;
-    min-width: label.preferred-width + 28px;
+    min-width: row.preferred-width + 28px;
     border-radius: 10px;
     background: root.primary ? Theme.accent : root.selected ? Theme.accent-soft : ta.has-hover ? Theme.line : Theme.card;
     border-width: root.selected ? 1px : 0px;
     border-color: Theme.accent;
+    animate background { duration: 160ms; }
     accessible-role: button;
     accessible-label: root.text;
     accessible-action-default => { root.clicked(); }
-    label := Text {
-        text: root.text;
-        color: root.primary ? #241016 : Theme.text;
-        font-weight: root.primary ? 700 : 400;
-        horizontal-alignment: center;
-        vertical-alignment: center;
+    row := HorizontalLayout {
+        alignment: center;
+        spacing: 7px;
+        if root.text != "": Text {
+            text: root.text;
+            color: root.primary ? Theme.on-accent : Theme.text;
+            font-weight: root.primary ? 700 : 400;
+            vertical-alignment: center;
+        }
+        if root.has-icon: VerticalLayout {
+            alignment: center;
+            Image { source: root.icon; width: 18px; height: 18px; colorize: root.primary ? Theme.on-accent : Theme.text; }
+        }
     }
     ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+component Icon inherits Image {
+    width: 20px;
+    height: 20px;
+    colorize: Theme.accent;
+}
+
+// Photos arrive already cut to a circle.
+component Avatar inherits Rectangle {
+    in property <image> photo;
+    in property <bool> has-photo;
+    in property <string> initial;
+    in property <bool> highlight;
+    in property <length> size: 44px;
+    width: root.size;
+    height: root.size;
+    border-radius: root.size / 2;
+    background: root.highlight ? Theme.accent : Theme.line;
+    Text {
+        visible: !root.has-photo;
+        text: root.initial;
+        color: root.highlight ? Theme.on-accent : Theme.text;
+        font-size: root.size * 0.42;
+        font-weight: 700;
+    }
+    if root.has-photo: Image { width: parent.width; height: parent.height; source: root.photo; }
 }
 
 component Card inherits Rectangle {
@@ -134,6 +174,39 @@ export component App inherits Window {
     callback preset-kavenegar();
     callback renew-code();
 
+    // Photo, calendar, look, celebration.
+    in-out property <image> p-image;
+    in-out property <bool> p-has-photo;
+    callback pick-photo();
+    callback drop-photo();
+    callback copy-greeting(string);
+    in property <[Day]> days;
+    in property <int> blanks;
+    in property <string> month-title;
+    in property <[Friend]> day-people;
+    in-out property <int> selected-day;
+    callback move-month(int);
+    callback open-calendar();
+    callback select-day(int);
+    callback new-on-day();
+    in property <int> theme-index;
+    in-out property <bool> sound;
+    callback pick-theme(int);
+    callback look-changed();
+    callback test-party();
+    in-out property <bool> party;
+    in property <string> party-name;
+    in property <image> party-photo;
+    in property <bool> party-has-photo;
+    callback party-done();
+
+    init => { root.apply-theme(); }
+    changed theme-index => { root.apply-theme(); }
+    function apply-theme() {
+        Theme.index = root.theme-index;
+        Palette.color-scheme = root.theme-index == 4 ? ColorScheme.light : ColorScheme.dark;
+    }
+
     property <string> confirm-id;
 
     HorizontalLayout {
@@ -146,7 +219,7 @@ export component App inherits Window {
                 spacing: 14px;
                 HorizontalLayout {
                     spacing: 12px;
-                    Btn { text: "+ تولد جدید"; primary: true; width: 130px; clicked => { root.new-person(); } }
+                    Btn { text: "تولد جدید"; icon: @image-url("../assets/icons/plus.svg"); has-icon: true; primary: true; width: 140px; clicked => { root.new-person(); } }
                     Rectangle { }
                     VerticalLayout {
                         Title { text: "تولدهای پیش رو"; }
@@ -154,7 +227,7 @@ export component App inherits Window {
                     }
                 }
                 if root.friends.length == 0: Label {
-                    text: "هنوز کسی ثبت نشده.\nاولین تولد رو اضافه کن 🎂";
+                    text: "هنوز کسی ثبت نشده.\nاولین تولد رو اضافه کن.";
                     color: Theme.dim;
                     horizontal-alignment: center;
                 }
@@ -172,16 +245,19 @@ export component App inherits Window {
                                 padding: 12px;
                                 spacing: 10px;
                                 Btn {
-                                    width: 70px;
-                                    text: root.confirm-id == f.id ? "مطمئنی؟" : "حذف";
+                                    width: root.confirm-id == f.id ? 90px : 40px;
+                                    text: root.confirm-id == f.id ? "مطمئنی؟" : "";
+                                    icon: @image-url("../assets/icons/trash-2.svg");
+                                    has-icon: root.confirm-id != f.id;
                                     selected: root.confirm-id == f.id;
                                     clicked => {
                                         if (root.confirm-id == f.id) { root.remove(f.id); root.confirm-id = ""; }
                                         else { root.confirm-id = f.id; }
                                     }
                                 }
-                                Btn { width: 70px; text: "ویرایش"; clicked => { root.edit(f.id); } }
-                                if f.today && !f.acked: Btn { width: 80px; text: "دیدم ✓"; primary: true; clicked => { root.ack(f.id); } }
+                                Btn { width: 40px; icon: @image-url("../assets/icons/pencil.svg"); has-icon: true; clicked => { root.edit(f.id); } }
+                                Btn { width: 40px; icon: @image-url("../assets/icons/copy.svg"); has-icon: true; clicked => { root.copy-greeting(f.name); } }
+                                if f.today && !f.acked: Btn { width: 80px; text: "دیدم"; icon: @image-url("../assets/icons/check.svg"); has-icon: true; primary: true; clicked => { root.ack(f.id); } }
                                 Label {
                                     width: 100px;
                                     text: f.countdown;
@@ -195,24 +271,26 @@ export component App inherits Window {
                                     Label { text: f.name; font-weight: 700; font-size: 16px; overflow: elide; }
                                     Hint { text: f.subtitle; wrap: no-wrap; }
                                 }
-                                Rectangle {
-                                    width: 44px;
-                                    height: 44px;
-                                    border-radius: 22px;
-                                    background: f.soon ? Theme.accent : Theme.line;
-                                    Text { text: f.initial; color: f.soon ? #241016 : Theme.text; font-size: 18px; font-weight: 700; }
-                                }
+                                Avatar { photo: f.photo; has-photo: f.has-photo; initial: f.initial; highlight: f.soon; }
                             }
                         }
                     }
                 }
             }
 
-            if root.page == 1: VerticalLayout {
+            if root.page == 1: ScrollView { VerticalLayout {
                 alignment: start;
+                padding-right: 14px;
                 spacing: 14px;
                 Title { text: root.p-id == "" ? "تولد جدید" : "ویرایش"; }
                 Card {
+                    HorizontalLayout {
+                        alignment: end;
+                        spacing: 8px;
+                        if root.p-has-photo: VerticalLayout { alignment: center; Btn { text: "حذف عکس"; clicked => { root.drop-photo(); } } }
+                        VerticalLayout { alignment: center; Btn { text: "انتخاب عکس"; icon: @image-url("../assets/icons/image-plus.svg"); has-icon: true; clicked => { root.pick-photo(); } } }
+                        Avatar { size: 64px; photo: root.p-image; has-photo: root.p-has-photo; initial: "؟"; }
+                    }
                     Field { label: "اسم"; value <=> root.p-name; }
                     HorizontalLayout {
                         alignment: end;
@@ -244,7 +322,7 @@ export component App inherits Window {
                     Btn { text: "انصراف"; clicked => { root.page = 0; } }
                     Btn { text: "ذخیره"; primary: true; width: 120px; clicked => { root.save-person(); } }
                 }
-            }
+            } }
 
             if root.page == 2: ScrollView {
                 VerticalLayout {
@@ -267,10 +345,6 @@ export component App inherits Window {
                             spacing: 10px;
                             Field { label: "تکرار روز تولد، هر چند ساعت (۰ = خاموش)"; value <=> root.nag; }
                             Field { label: "ساعت اعلان"; value <=> root.time; placeholder: "09:00"; ltr: true; }
-                        }
-                        HorizontalLayout {
-                            alignment: end;
-                            Btn { text: "اجرای خودکار با روشن شدن ویندوز"; selected: root.autostart; clicked => { root.autostart = !root.autostart; } }
                         }
                     }
                     Card {
@@ -336,6 +410,107 @@ export component App inherits Window {
                 }
             }
 
+            if root.page == 4: VerticalLayout {
+                spacing: 12px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    Btn { width: 44px; icon: @image-url("../assets/icons/chevron-left.svg"); has-icon: true; clicked => { root.move-month(1); } }
+                    Btn { width: 44px; icon: @image-url("../assets/icons/chevron-right.svg"); has-icon: true; clicked => { root.move-month(-1); } }
+                    Rectangle { }
+                    Title { text: root.month-title; }
+                }
+                HorizontalLayout {
+                    spacing: 4px;
+                    for d in ["ج", "پ", "چ", "س", "د", "ی", "ش"]: Text { text: d; color: Theme.dim; horizontal-alignment: center; horizontal-stretch: 1; }
+                }
+                grid := Rectangle {
+                    vertical-stretch: 1;
+                    for d[i] in root.days: Rectangle {
+                        property <int> slot: root.blanks + i;
+                        x: (6 - mod(self.slot, 7)) * (grid.width / 7) + 2px;
+                        y: floor(self.slot / 7) * (grid.height / 6) + 2px;
+                        width: grid.width / 7 - 4px;
+                        height: grid.height / 6 - 4px;
+                        border-radius: 10px;
+                        background: d.count > 0 ? Theme.accent-soft : cell.has-hover ? Theme.card : Theme.panel;
+                        border-width: root.selected-day == i + 1 ? 2px : d.today ? 1px : 0px;
+                        border-color: root.selected-day == i + 1 ? Theme.accent : Theme.dim;
+                        Text { x: parent.width - self.width - 7px; y: 3px; text: d.number; color: d.today ? Theme.accent : Theme.text; font-weight: d.today ? 700 : 400; font-size: 13px; }
+                        if d.count > 0: Avatar { x: 6px; y: parent.height - self.height - 5px; size: min(34px, parent.height - 12px); photo: d.photo; has-photo: d.has-photo; initial: d.initial; highlight: true; }
+                        if d.count > 1: Text { x: 44px; y: parent.height - 22px; text: d.more; color: Theme.accent; font-size: 12px; }
+                        cell := TouchArea { mouse-cursor: pointer; clicked => { root.select-day(i + 1); } }
+                    }
+                }
+                Rectangle {
+                    height: 66px;
+                    vertical-stretch: 0;
+                    border-radius: 12px;
+                    background: Theme.panel;
+                    HorizontalLayout {
+                        padding: 10px;
+                        spacing: 14px;
+                        Btn { text: "افزودن در این روز"; icon: @image-url("../assets/icons/plus.svg"); has-icon: true; clicked => { root.new-on-day(); } }
+                        Rectangle { horizontal-stretch: 1; }
+                        if root.day-people.length == 0: Label { text: "تو این روز تولدی نیست"; color: Theme.dim; }
+                        for f in root.day-people: HorizontalLayout {
+                            spacing: 6px;
+                            VerticalLayout { alignment: center; Btn { width: 40px; icon: @image-url("../assets/icons/pencil.svg"); has-icon: true; clicked => { root.edit(f.id); } } }
+                            Label { text: f.name; }
+                            Avatar { size: 44px; photo: f.photo; has-photo: f.has-photo; initial: f.initial; }
+                        }
+                    }
+                }
+            }
+
+            if root.page == 5: VerticalLayout {
+                alignment: start;
+                spacing: 14px;
+                Title { text: "ظاهر و رفتار"; }
+                Card {
+                    Hint { text: "تم برنامه"; }
+                    HorizontalLayout {
+                        alignment: end;
+                        spacing: 8px;
+                        for t[i] in [
+                            { name: "روشن", color: #e0486b },
+                            { name: "بنفش", color: #b78bff },
+                            { name: "جنگلی", color: #5fd08a },
+                            { name: "اقیانوسی", color: #4fb6ff },
+                            { name: "مرجانی", color: #ff7a70 },
+                        ]: Rectangle {
+                            property <int> theme: 4 - i;
+                            width: 92px;
+                            height: 72px;
+                            border-radius: 12px;
+                            background: Theme.card;
+                            border-width: root.theme-index == self.theme ? 2px : 0px;
+                            border-color: t.color;
+                            VerticalLayout {
+                                alignment: center;
+                                spacing: 6px;
+                                HorizontalLayout { alignment: center; Rectangle { width: 26px; height: 26px; border-radius: 13px; background: t.color; } }
+                                Text { text: t.name; color: Theme.text; horizontal-alignment: center; }
+                            }
+                            TouchArea { mouse-cursor: pointer; clicked => { root.pick-theme(parent.theme); } }
+                        }
+                    }
+                }
+                Card {
+                    HorizontalLayout {
+                        Btn { width: 90px; text: root.autostart ? "روشن" : "خاموش"; selected: root.autostart; clicked => { root.autostart = !root.autostart; root.look-changed(); } }
+                        Label { text: "اجرا با روشن شدن ویندوز (توی tray)"; horizontal-stretch: 1; }
+                    }
+                    HorizontalLayout {
+                        Btn { width: 90px; text: root.sound ? "روشن" : "خاموش"; selected: root.sound; clicked => { root.sound = !root.sound; root.look-changed(); } }
+                        Label { text: "صدای اعلان و جشن تولد"; horizontal-stretch: 1; }
+                    }
+                    HorizontalLayout {
+                        alignment: end;
+                        Btn { text: "امتحان جشن تولد"; icon: @image-url("../assets/icons/party-popper.svg"); has-icon: true; clicked => { root.test-party(); } }
+                    }
+                }
+            }
+
             if root.status != "": Rectangle {
                 height: 40px;
                 vertical-stretch: 0;
@@ -353,10 +528,61 @@ export component App inherits Window {
                 padding: 14px;
                 spacing: 6px;
                 alignment: start;
-                Label { text: "یادت باشه 🎂"; font-size: 20px; font-weight: 700; height: 48px; }
-                Btn { text: "تولدها"; selected: root.page == 0 || root.page == 1; clicked => { root.page = 0; } }
-                Btn { text: "اطلاع‌رسانی"; selected: root.page == 2; clicked => { root.page = 2; } }
-                Btn { text: "همگام‌سازی"; selected: root.page == 3; clicked => { root.page = 3; } }
+                HorizontalLayout {
+                    height: 48px;
+                    alignment: center;
+                    spacing: 8px;
+                    Label { text: "یادت باشه"; font-size: 20px; font-weight: 700; }
+                    VerticalLayout { alignment: center; Icon { source: @image-url("../assets/icons/cake.svg"); width: 26px; height: 26px; } }
+                }
+                Btn { text: "تولدها"; icon: @image-url("../assets/icons/gift.svg"); has-icon: true; selected: root.page == 0 || root.page == 1; clicked => { root.page = 0; } }
+                Btn { text: "تقویم"; icon: @image-url("../assets/icons/calendar-days.svg"); has-icon: true; selected: root.page == 4; clicked => { root.open-calendar(); root.page = 4; } }
+                Btn { text: "اطلاع‌رسانی"; icon: @image-url("../assets/icons/bell.svg"); has-icon: true; selected: root.page == 2; clicked => { root.page = 2; } }
+                Btn { text: "همگام‌سازی"; icon: @image-url("../assets/icons/refresh-cw.svg"); has-icon: true; selected: root.page == 3; clicked => { root.page = 3; } }
+                Btn { text: "ظاهر و رفتار"; icon: @image-url("../assets/icons/palette.svg"); has-icon: true; selected: root.page == 5; clicked => { root.page = 5; } }
+            }
+        }
+    }
+
+    if root.party: Rectangle {
+        width: parent.width;
+        height: parent.height;
+        background: #000000d0;
+        TouchArea { }
+        for i in 90: Rectangle {
+            property <float> t: animation-tick() / 1s;
+            width: (6 + mod(i * 7, 7)) * 1px;
+            height: mod(i, 3) == 0 ? self.width : self.width * 1.7;
+            border-radius: mod(i, 3) == 0 ? self.width / 2 : 1px;
+            x: mod(i * 137, 1000) / 1000 * parent.width + sin((self.t * 90 + i * 40) * 1deg) * 24px;
+            y: mod(i * 71 + self.t * (70 + mod(i * 29, 110)), 700) / 700 * (parent.height + 40px) - 20px;
+            background: [#ff7a70, #ffd166, #4fb6ff, #5fd08a, #b78bff, #ffffff][mod(i, 6)];
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 16px;
+            HorizontalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 180px;
+                    height: 180px;
+                    Avatar {
+                        size: 150px + sin(animation-tick() / 1200ms * 360deg) * 10px;
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        photo: root.party-photo;
+                        has-photo: root.party-has-photo;
+                        highlight: true;
+                    }
+                    if !root.party-has-photo: Image { width: 80px; height: 80px; source: @image-url("../assets/icons/cake.svg"); colorize: Theme.on-accent; }
+                }
+            }
+            Text { text: "امروز تولد " + root.party-name + " است!"; color: white; font-size: 30px; font-weight: 700; horizontal-alignment: center; }
+            HorizontalLayout {
+                alignment: center;
+                spacing: 10px;
+                Btn { text: "کپی پیام تبریک"; icon: @image-url("../assets/icons/copy.svg"); has-icon: true; clicked => { root.copy-greeting(root.party-name); } }
+                Btn { text: "دیدم"; icon: @image-url("../assets/icons/check.svg"); has-icon: true; primary: true; width: 120px; clicked => { root.party-done(); } }
             }
         }
     }

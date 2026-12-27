@@ -1,8 +1,21 @@
 package ir.zoro.yadet
 
 import android.widget.Toast
+import androidx.core.view.WindowCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.runtime.SideEffect
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Icon
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.Spacer
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import android.app.Activity
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,7 +32,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -68,17 +80,34 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
-private val Accent = Color(0xFFFF7A70)
-private val Dim = Color(0xFF9D96B0)
-private val Colors = darkColorScheme(
-    primary = Accent, onPrimary = Color(0xFF241016),
-    primaryContainer = Color(0xFF3D2730), onPrimaryContainer = Color(0xFFF4F1FA),
-    secondaryContainer = Color(0xFF3D2730), onSecondaryContainer = Color(0xFFF4F1FA),
-    background = Color(0xFF14121A), onBackground = Color(0xFFF4F1FA),
-    surface = Color(0xFF14121A), onSurface = Color(0xFFF4F1FA),
-    surfaceVariant = Color(0xFF262232), onSurfaceVariant = Dim,
-    surfaceContainer = Color(0xFF1D1A26), surfaceContainerHighest = Color(0xFF1D1A26),
+internal class Palette(
+    val id: String, val name: String, val bg: Long, val panel: Long, val card: Long,
+    val text: Long, val dim: Long, val accent: Long, val soft: Long, val onAccent: Long,
 )
+
+internal val Palettes = listOf(
+    Palette("coral", "مرجانی", 0xFF14121A, 0xFF1D1A26, 0xFF353044, 0xFFF4F1FA, 0xFF9D96B0, 0xFFFF7A70, 0xFF3D2730, 0xFF241016),
+    Palette("ocean", "اقیانوسی", 0xFF0D141F, 0xFF131E2E, 0xFF283A56, 0xFFEEF5FF, 0xFF8EA3BF, 0xFF4FB6FF, 0xFF17334D, 0xFF04182A),
+    Palette("forest", "جنگلی", 0xFF0F1613, 0xFF16211C, 0xFF2D4237, 0xFFEEF7F1, 0xFF8FAB9B, 0xFF5FD08A, 0xFF1D3D2B, 0xFF062012),
+    Palette("violet", "بنفش", 0xFF15101F, 0xFF1F172E, 0xFF3A2D57, 0xFFF6F0FF, 0xFFA797C2, 0xFFB78BFF, 0xFF35235A, 0xFF1C0B36),
+    Palette("light", "روشن", 0xFFF6F3F8, 0xFFFFFFFF, 0xFFDBD3E2, 0xFF231D2E, 0xFF6F667F, 0xFFE0486B, 0xFFFBDFE6, 0xFFFFFFFF),
+)
+
+private fun Palette.scheme() =
+    (if (id == "light") lightColorScheme() else darkColorScheme()).copy(
+        primary = Color(accent), onPrimary = Color(onAccent),
+        primaryContainer = Color(soft), onPrimaryContainer = Color(text),
+        secondaryContainer = Color(soft), onSecondaryContainer = Color(text),
+        background = Color(bg), onBackground = Color(text),
+        surface = Color(bg), onSurface = Color(text),
+        surfaceVariant = Color(card), onSurfaceVariant = Color(dim),
+        surfaceContainer = Color(panel), surfaceContainerLow = Color(panel),
+        surfaceContainerHigh = Color(panel), surfaceContainerHighest = Color(panel),
+        outlineVariant = Color(card),
+    )
+
+private val Accent: Color @Composable get() = MaterialTheme.colorScheme.primary
+private val Dim: Color @Composable get() = MaterialTheme.colorScheme.onSurfaceVariant
 
 private val Vazir = FontFamily(
     Font(R.font.vazir_regular, FontWeight.Normal),
@@ -98,7 +127,7 @@ private fun typography(): Typography {
     )
 }
 
-private val Jalali = listOf(
+internal val Jalali = listOf(
     "فروردین", "اردیبهشت", "خرداد", "تیر", "مرداد", "شهریور",
     "مهر", "آبان", "آذر", "دی", "بهمن", "اسفند",
 )
@@ -122,47 +151,99 @@ private fun number(s: String, empty: Int = 0): Int =
 
 @Composable
 fun YadetApp(version: Int, onChanged: () -> Unit, openBattery: () -> Unit) {
-    MaterialTheme(colorScheme = Colors, typography = typography()) {
+    val context = LocalContext.current
+    val view = LocalView.current
+    val ui = remember(version) {
+        runCatching { (Core.run(context, "get_config") as JSONObject).getJSONObject("ui") }.getOrNull()
+    }
+    val palette = Palettes.firstOrNull { it.id == ui?.optString("theme") } ?: Palettes[0]
+    val sound = ui?.optBoolean("sound", true) ?: true
+    SideEffect {
+        val window = (context as Activity).window
+        // Still needed below Android 15, where the bars are not transparent.
+        @Suppress("DEPRECATION")
+        run {
+            window.statusBarColor = palette.bg.toInt()
+            window.navigationBarColor = palette.panel.toInt()
+        }
+        WindowCompat.getInsetsController(window, view).apply {
+            isAppearanceLightStatusBars = palette.id == "light"
+            isAppearanceLightNavigationBars = palette.id == "light"
+        }
+    }
+    MaterialTheme(colorScheme = palette.scheme(), typography = typography()) {
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
             var tab by remember { mutableIntStateOf(0) }
-            // null = list; an empty object = a new person.
+            // null = list; an object without an id = a new person.
             var editing by remember { mutableStateOf<JSONObject?>(null) }
-            val person = editing
-            if (person != null) {
-                BackHandler { editing = null }
-                Scaffold { pad ->
-                    Editor(person, Modifier.padding(pad)) { saved ->
-                        editing = null
-                        if (saved) onChanged()
+            var testing by remember { mutableStateOf(false) }
+            var dismissed by remember { mutableStateOf(setOf<String>()) }
+            val birthday = remember(version, dismissed) {
+                runCatching {
+                    val a = (Core.run(context, "list") as JSONObject).getJSONArray("people")
+                    List(a.length()) { a.getJSONObject(it) }.firstOrNull {
+                        it.getInt("days_left") == 0 && !it.getBoolean("acked") && it.getString("id") !in dismissed
                     }
-                }
-            } else {
-                Scaffold(
-                    bottomBar = {
-                        NavigationBar {
-                            listOf("🎂" to "تولدها", "🔔" to "اطلاع‌رسانی", "🔄" to "همگام‌سازی")
-                                .forEachIndexed { i, (icon, label) ->
+                }.getOrNull()
+            }
+            Box(Modifier.fillMaxSize()) {
+                val person = editing
+                if (person != null) {
+                    BackHandler { editing = null }
+                    Scaffold { pad ->
+                        Editor(person, Modifier.padding(pad)) { saved ->
+                            editing = null
+                            if (saved) onChanged()
+                        }
+                    }
+                } else {
+                    Scaffold(
+                        bottomBar = {
+                            NavigationBar {
+                                listOf(
+                                    R.drawable.ic_gift to "تولدها",
+                                    R.drawable.ic_calendar_days to "تقویم",
+                                    R.drawable.ic_bell to "اعلان",
+                                    R.drawable.ic_refresh_cw to "همگام",
+                                    R.drawable.ic_palette to "ظاهر",
+                                ).forEachIndexed { i, (icon, label) ->
                                     NavigationBarItem(
                                         selected = tab == i,
                                         onClick = { tab = i },
-                                        icon = { Text(icon) },
+                                        icon = { Icon(painterResource(icon), null) },
                                         label = { Text(label) },
                                     )
                                 }
+                            }
+                        },
+                        floatingActionButton = {
+                            if (tab == 0) ExtendedFloatingActionButton(onClick = { editing = JSONObject() }) {
+                                Icon(painterResource(R.drawable.ic_plus), null)
+                                Spacer(Modifier.width(8.dp))
+                                Text("تولد جدید")
+                            }
+                        },
+                    ) { pad ->
+                        Box(Modifier.padding(pad)) {
+                            when (tab) {
+                                0 -> People(version, onChanged) { editing = it }
+                                1 -> CalendarScreen(version) { editing = it }
+                                2 -> NotificationSettings(onChanged, openBattery)
+                                3 -> SyncScreen(onChanged)
+                                else -> Appearance(palette.id, sound, onChanged) { testing = true }
+                            }
                         }
-                    },
-                    floatingActionButton = {
-                        if (tab == 0) ExtendedFloatingActionButton(onClick = { editing = JSONObject() }) {
-                            Text("+ تولد جدید")
-                        }
-                    },
-                ) { pad ->
-                    Box(Modifier.padding(pad)) {
-                        when (tab) {
-                            0 -> People(version, onChanged) { editing = it }
-                            1 -> NotificationSettings(onChanged, openBattery)
-                            else -> SyncScreen(onChanged)
-                        }
+                    }
+                }
+                if (testing) {
+                    Party("دوست عزیزت", "", sound) { testing = false }
+                } else if (birthday != null && editing == null) {
+                    val id = birthday.getString("id")
+                    Party(birthday.getString("name"), birthday.optString("photo"), sound) {
+                        runCatching { Core.run(context, "ack") { put("id", id) } }
+                        NotificationManagerCompat.from(context).cancel(id.hashCode())
+                        dismissed = dismissed + id
+                        onChanged()
                     }
                 }
             }
@@ -190,7 +271,7 @@ private fun People(version: Int, onChanged: () -> Unit, edit: (JSONObject) -> Un
             Text("تولدهای پیش رو", style = MaterialTheme.typography.titleLarge)
             Text("امروز " + data.getString("today"), color = Dim)
         }
-        if (people.isEmpty()) item { Text("هنوز کسی ثبت نشده. اولین تولد رو اضافه کن 🎂", color = Dim) }
+        if (people.isEmpty()) item { Text("هنوز کسی ثبت نشده. اولین تولد رو اضافه کن.", color = Dim) }
         items(people, key = { it.getString("id") }) { p ->
             val days = p.getInt("days_left")
             Card(onClick = { edit(p) }, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
@@ -199,22 +280,23 @@ private fun People(version: Int, onChanged: () -> Unit, edit: (JSONObject) -> Un
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Box(
-                        Modifier.size(44.dp).background(if (days <= 7) Accent else Color(0xFF353044), CircleShape),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(p.getString("name").take(1), color = if (days <= 7) Color(0xFF241016) else Color.White)
-                    }
+                    Avatar(p.getString("name"), p.optString("photo"), 48.dp, highlight = days <= 7)
                     Column(Modifier.weight(1f)) {
                         Text(p.getString("name"), style = MaterialTheme.typography.titleMedium)
-                        Text(p.getString("subtitle"), color = Dim, style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            p.getString("subtitle") + " · " + p.getString("weekday") + " · " + p.getString("sign"),
+                            color = Dim, style = MaterialTheme.typography.bodySmall,
+                        )
                     }
                     Column(horizontalAlignment = Alignment.End) {
                         Text(p.getString("countdown"), color = if (days <= 7) Accent else Dim)
                         if (days == 0 && !p.getBoolean("acked")) TextButton(onClick = {
                             runCatching { Core.run(context, "ack") { put("id", p.getString("id")) } }
                             onChanged()
-                        }) { Text("دیدم ✓") }
+                        }) { Text("دیدم") }
+                    }
+                    IconButton(onClick = { shareGreeting(context, p.getString("name")) }) {
+                        Icon(painterResource(R.drawable.ic_copy), "ارسال پیام تبریک", tint = Accent)
                     }
                 }
             }
@@ -223,7 +305,7 @@ private fun People(version: Int, onChanged: () -> Unit, edit: (JSONObject) -> Un
 }
 
 @Composable
-private fun Page(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+internal fun Page(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     Column(
         modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -232,7 +314,7 @@ private fun Page(modifier: Modifier = Modifier, content: @Composable ColumnScope
 }
 
 @Composable
-private fun Field(
+internal fun Field(
     label: String,
     value: String,
     onChange: (String) -> Unit,
@@ -273,6 +355,15 @@ private fun Editor(person: JSONObject, modifier: Modifier, done: (Boolean) -> Un
     var day by remember { mutableStateOf(initial("day")) }
     var year by remember { mutableStateOf(initial("year")) }
     var note by remember { mutableStateOf(person.optString("note")) }
+    var photo by remember { mutableStateOf(person.optString("photo")) }
+    val scope = rememberCoroutineScope()
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) scope.launch {
+            val encoded = withContext(Dispatchers.IO) { runCatching { Photos.encode(context, uri) } }
+            encoded.onSuccess { photo = it }
+                .onFailure { Toast.makeText(context, "این عکس باز نشد", Toast.LENGTH_LONG).show() }
+        }
+    }
     var confirmDelete by remember { mutableStateOf(false) }
 
     fun attempt(action: () -> Unit) {
@@ -283,6 +374,17 @@ private fun Editor(person: JSONObject, modifier: Modifier, done: (Boolean) -> Un
 
     Page(modifier) {
         Text(if (id.isEmpty()) "تولد جدید" else "ویرایش", style = MaterialTheme.typography.titleLarge)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Avatar(name, photo, 80.dp, highlight = true)
+            OutlinedButton(onClick = {
+                picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            }) {
+                Icon(painterResource(R.drawable.ic_image_plus), null)
+                Spacer(Modifier.width(8.dp))
+                Text("انتخاب عکس")
+            }
+            if (photo.isNotEmpty()) TextButton(onClick = { photo = "" }) { Text("حذف") }
+        }
         Field("اسم", name, { name = it })
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(false to "شمسی", true to "میلادی").forEach { (value, label) ->
@@ -319,6 +421,7 @@ private fun Editor(person: JSONObject, modifier: Modifier, done: (Boolean) -> Un
                         .put("day", number(day).coerceAtLeast(0))
                         .put("year", number(year))
                         .put("note", note)
+                        .put("photo", photo)
                     Core.run(context, "save_person") { put("person", p) }
                 }
             },
@@ -427,7 +530,7 @@ private fun NotificationSettings(onChanged: () -> Unit, openBattery: () -> Unit)
                 online("find_chat_id", "telegram", telegram()) { chat = it as String; toast("پیدا شد") }
             }) { Text("پیدا کردن chat id") }
             OutlinedButton(enabled = !busy, onClick = {
-                online("test_telegram", "telegram", telegram()) { toast("پیام رفت ✅") }
+                online("test_telegram", "telegram", telegram()) { toast("پیام رفت") }
             }) { Text("پیام آزمایشی") }
         }
 
@@ -483,7 +586,7 @@ private fun SyncScreen(onChanged: () -> Unit) {
                     runCatching { Core.run(context, "sync") { put("code", code.trim()).put("host", latin(host)) } }
                 }
                 busy = false
-                status = r.fold({ "همگام شد ✅" }, { it.message ?: "خطا" })
+                status = r.fold({ "همگام شد" }, { it.message ?: "خطا" })
                 if (r.isSuccess) onChanged()
             }
         }, modifier = Modifier.fillMaxWidth()) { Text("همگام‌سازی") }
