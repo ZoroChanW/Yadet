@@ -6,6 +6,8 @@ import "../assets/Vazirmatn-Bold.ttf";
 
 global Theme {
     in-out property <int> index;
+    // True for English: the whole layout runs left to right.
+    in-out property <bool> ltr;
     out property <color> bg: [#14121a, #0d141f, #0f1613, #15101f, #f6f3f8][root.index];
     out property <color> panel: [#1d1a26, #131e2e, #16211c, #1f172e, #ffffff][root.index];
     out property <color> card: [#262232, #1b2a40, #1f2f27, #2a2040, #ece7f1][root.index];
@@ -17,12 +19,12 @@ global Theme {
     out property <color> on-accent: [#241016, #04182a, #062012, #1c0b36, #ffffff][root.index];
 }
 
-export struct Friend { id: string, name: string, initial: string, subtitle: string, countdown: string, today: bool, soon: bool, acked: bool, photo: image, has-photo: bool }
-export struct Day { number: string, today: bool, count: int, more: string, name: string, initial: string, photo: image, has-photo: bool }
+export struct Friend { id: string, name: string, initial: string, subtitle: string, countdown: string, today: bool, soon: bool, acked: bool, photo: image, has-photo: bool, telegram: bool }
+export struct Day { label: string, other: string, today: bool, weekend: bool, count: int, more: string, name: string, initial: string, photo: image, has-photo: bool }
 
 component Label inherits Text {
     color: Theme.text;
-    horizontal-alignment: right;
+    horizontal-alignment: Theme.ltr ? left : right;
     vertical-alignment: center;
 }
 component Hint inherits Label { color: Theme.dim; font-size: 12px; wrap: word-wrap; }
@@ -36,6 +38,7 @@ component Btn inherits Rectangle {
     in property <bool> selected;
     callback clicked;
     height: 36px;
+    horizontal-stretch: 0;
     min-width: row.preferred-width + 28px;
     border-radius: 10px;
     background: root.primary ? Theme.accent : root.selected ? Theme.accent-soft : ta.has-hover ? Theme.line : Theme.card;
@@ -45,19 +48,21 @@ component Btn inherits Rectangle {
     accessible-role: button;
     accessible-label: root.text;
     accessible-action-default => { root.clicked(); }
-    row := HorizontalLayout {
-        alignment: center;
+    row := GridLayout {
+        
         spacing: 7px;
-        if root.text != "": Text {
+Rectangle { row: 0; col: Theme.ltr ? 3 : 0; horizontal-stretch: 1; }
+        if root.text != "": Text { row: 0; col: Theme.ltr ? 2 : 1;
             text: root.text;
             color: root.primary ? Theme.on-accent : Theme.text;
             font-weight: root.primary ? 700 : 400;
             vertical-alignment: center;
         }
-        if root.has-icon: VerticalLayout {
+        if root.has-icon: VerticalLayout { row: 0; col: Theme.ltr ? 1 : 2;
             alignment: center;
             Image { source: root.icon; width: 18px; height: 18px; colorize: root.primary ? Theme.on-accent : Theme.text; }
         }
+Rectangle { row: 0; col: Theme.ltr ? 0 : 3; horizontal-stretch: 1; }
     }
     ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
@@ -111,17 +116,17 @@ component Field inherits VerticalLayout {
     edit := LineEdit {
         placeholder-text: root.placeholder;
         input-type: root.input-type;
-        horizontal-alignment: root.ltr ? left : right;
+        horizontal-alignment: root.ltr || Theme.ltr ? left : right;
         accessible-label: root.label;
     }
 }
 
 export component App inherits Window {
-    title: "یادت باشه";
-    preferred-width: 920px;
-    preferred-height: 660px;
-    min-width: 760px;
-    min-height: 520px;
+    title: (Theme.ltr ? "Yadet" : "یادت باشه");
+    preferred-width: 1000px;
+    preferred-height: 700px;
+    min-width: 880px;
+    min-height: 600px;
     background: Theme.bg;
     default-font-family: "Vazirmatn";
     default-font-size: 14px;
@@ -178,6 +183,25 @@ export component App inherits Window {
     in-out property <image> p-image;
     in-out property <bool> p-has-photo;
     callback pick-photo();
+    in-out property <string> p-phone;
+    in-out property <string> p-telegram;
+    in property <string> p-song;
+    callback pick-song();
+    callback drop-song();
+    callback greet-telegram(string);
+    in property <image> qr;
+    in property <[string]> weekdays;
+    in property <string> month-other;
+    in property <string> month-count;
+    in property <int> season;
+    in property <string> day-title;
+    in property <[Friend]> coming;
+    in-out property <bool> gregorian-view;
+    callback set-view(bool);
+    callback set-lang(bool);
+    in-out property <string> backup-password;
+    callback export-backup();
+    callback import-backup();
     callback drop-photo();
     callback copy-greeting(string);
     in property <[Day]> days;
@@ -190,6 +214,8 @@ export component App inherits Window {
     callback select-day(int);
     callback new-on-day();
     in property <int> theme-index;
+    in property <bool> english;
+    changed english => { Theme.ltr = root.english; }
     in-out property <bool> sound;
     callback pick-theme(int);
     callback look-changed();
@@ -200,7 +226,7 @@ export component App inherits Window {
     in property <bool> party-has-photo;
     callback party-done();
 
-    init => { root.apply-theme(); }
+    init => { Theme.ltr = root.english; root.apply-theme(); }
     changed theme-index => { root.apply-theme(); }
     function apply-theme() {
         Theme.index = root.theme-index;
@@ -209,25 +235,25 @@ export component App inherits Window {
 
     property <string> confirm-id;
 
-    HorizontalLayout {
+    GridLayout {
         // Content on the left, navigation on the right.
-        VerticalLayout {
+        VerticalLayout { row: 0; col: Theme.ltr ? 1 : 0;
             padding: 20px;
             spacing: 14px;
 
             if root.page == 0: VerticalLayout {
                 spacing: 14px;
-                HorizontalLayout {
+                GridLayout {
                     spacing: 12px;
-                    Btn { text: "تولد جدید"; icon: @image-url("../assets/icons/plus.svg"); has-icon: true; primary: true; width: 140px; clicked => { root.new-person(); } }
-                    Rectangle { }
-                    VerticalLayout {
-                        Title { text: "تولدهای پیش رو"; }
-                        Hint { text: "امروز " + root.today; }
+                    Btn { row: 0; col: Theme.ltr ? 2 : 0; text: (Theme.ltr ? "New birthday" : "تولد جدید"); icon: @image-url("../assets/icons/plus.svg"); has-icon: true; primary: true; width: 140px; clicked => { root.new-person(); } }
+                    Rectangle { row: 0; col: Theme.ltr ? 1 : 1; }
+                    VerticalLayout { row: 0; col: Theme.ltr ? 0 : 2;
+                        Title { text: (Theme.ltr ? "Upcoming birthdays" : "تولدهای پیش رو"); }
+                        Hint { text: (Theme.ltr ? "Today: " : "امروز ") + root.today; }
                     }
                 }
                 if root.friends.length == 0: Label {
-                    text: "هنوز کسی ثبت نشده.\nاولین تولد رو اضافه کن.";
+                    text: (Theme.ltr ? "No one here yet.\nAdd the first birthday." : "هنوز کسی ثبت نشده.\nاولین تولد رو اضافه کن.");
                     color: Theme.dim;
                     horizontal-alignment: center;
                 }
@@ -241,12 +267,12 @@ export component App inherits Window {
                             background: f.today ? Theme.accent-soft : Theme.panel;
                             border-width: f.today ? 1px : 0px;
                             border-color: Theme.accent;
-                            HorizontalLayout {
+                            GridLayout {
                                 padding: 12px;
                                 spacing: 10px;
-                                Btn {
+                                Btn { row: 0; col: Theme.ltr ? 7 : 0;
                                     width: root.confirm-id == f.id ? 90px : 40px;
-                                    text: root.confirm-id == f.id ? "مطمئنی؟" : "";
+                                    text: root.confirm-id == f.id ? (Theme.ltr ? "Sure?" : "مطمئنی؟") : "";
                                     icon: @image-url("../assets/icons/trash-2.svg");
                                     has-icon: root.confirm-id != f.id;
                                     selected: root.confirm-id == f.id;
@@ -255,23 +281,24 @@ export component App inherits Window {
                                         else { root.confirm-id = f.id; }
                                     }
                                 }
-                                Btn { width: 40px; icon: @image-url("../assets/icons/pencil.svg"); has-icon: true; clicked => { root.edit(f.id); } }
-                                Btn { width: 40px; icon: @image-url("../assets/icons/copy.svg"); has-icon: true; clicked => { root.copy-greeting(f.name); } }
-                                if f.today && !f.acked: Btn { width: 80px; text: "دیدم"; icon: @image-url("../assets/icons/check.svg"); has-icon: true; primary: true; clicked => { root.ack(f.id); } }
-                                Label {
+                                Btn { row: 0; col: Theme.ltr ? 6 : 1; width: 40px; icon: @image-url("../assets/icons/pencil.svg"); has-icon: true; clicked => { root.edit(f.id); } }
+                                Btn { row: 0; col: Theme.ltr ? 5 : 2; width: 40px; icon: @image-url("../assets/icons/copy.svg"); has-icon: true; clicked => { root.copy-greeting(f.name); } }
+                                if f.telegram: Btn { row: 0; col: Theme.ltr ? 4 : 3; width: 40px; icon: @image-url("../assets/icons/send.svg"); has-icon: true; clicked => { root.greet-telegram(f.id); } }
+                                if f.today && !f.acked: Btn { row: 0; col: Theme.ltr ? 3 : 4; width: 80px; text: (Theme.ltr ? "Got it" : "دیدم"); icon: @image-url("../assets/icons/check.svg"); has-icon: true; primary: true; clicked => { root.ack(f.id); } }
+                                Label { row: 0; col: Theme.ltr ? 2 : 5;
                                     width: 100px;
                                     text: f.countdown;
-                                    horizontal-alignment: left;
+                                    horizontal-alignment: Theme.ltr ? right : left;
                                     color: f.soon ? Theme.accent : Theme.dim;
                                     font-weight: f.soon ? 700 : 400;
                                 }
-                                VerticalLayout {
+                                VerticalLayout { row: 0; col: Theme.ltr ? 1 : 6;
                                     horizontal-stretch: 1;
                                     alignment: center;
                                     Label { text: f.name; font-weight: 700; font-size: 16px; overflow: elide; }
                                     Hint { text: f.subtitle; wrap: no-wrap; }
                                 }
-                                Avatar { photo: f.photo; has-photo: f.has-photo; initial: f.initial; highlight: f.soon; }
+                                Avatar { row: 0; col: Theme.ltr ? 0 : 7; photo: f.photo; has-photo: f.has-photo; initial: f.initial; highlight: f.soon; }
                             }
                         }
                     }
@@ -282,45 +309,59 @@ export component App inherits Window {
                 alignment: start;
                 padding-right: 14px;
                 spacing: 14px;
-                Title { text: root.p-id == "" ? "تولد جدید" : "ویرایش"; }
+                Title { text: root.p-id == "" ? (Theme.ltr ? "New birthday" : "تولد جدید") : (Theme.ltr ? "Edit" : "ویرایش"); }
                 Card {
-                    HorizontalLayout {
-                        alignment: end;
+                    GridLayout {
+                        
                         spacing: 8px;
-                        if root.p-has-photo: VerticalLayout { alignment: center; Btn { text: "حذف عکس"; clicked => { root.drop-photo(); } } }
-                        VerticalLayout { alignment: center; Btn { text: "انتخاب عکس"; icon: @image-url("../assets/icons/image-plus.svg"); has-icon: true; clicked => { root.pick-photo(); } } }
-                        Avatar { size: 64px; photo: root.p-image; has-photo: root.p-has-photo; initial: "؟"; }
+Rectangle { row: 0; col: Theme.ltr ? 3 : 0; horizontal-stretch: 1; }
+                        if root.p-has-photo: VerticalLayout { row: 0; col: Theme.ltr ? 2 : 1; alignment: center; Btn { text: (Theme.ltr ? "Remove photo" : "حذف عکس"); clicked => { root.drop-photo(); } } }
+                        VerticalLayout { row: 0; col: Theme.ltr ? 1 : 2; alignment: center; Btn { text: (Theme.ltr ? "Choose photo" : "انتخاب عکس"); icon: @image-url("../assets/icons/image-plus.svg"); has-icon: true; clicked => { root.pick-photo(); } } }
+                        Avatar { row: 0; col: Theme.ltr ? 0 : 3; size: 64px; photo: root.p-image; has-photo: root.p-has-photo; initial: (Theme.ltr ? "?" : "؟"); }
                     }
-                    Field { label: "اسم"; value <=> root.p-name; }
-                    HorizontalLayout {
-                        alignment: end;
+                    Field { label: (Theme.ltr ? "Name" : "اسم"); value <=> root.p-name; }
+                    GridLayout {
+                        
                         spacing: 8px;
-                        Btn { text: "میلادی"; selected: root.p-gregorian; clicked => { root.set-calendar(true); } }
-                        Btn { text: "شمسی"; selected: !root.p-gregorian; clicked => { root.set-calendar(false); } }
+Rectangle { row: 0; col: Theme.ltr ? 2 : 0; horizontal-stretch: 1; }
+                        Btn { row: 0; col: Theme.ltr ? 1 : 1; text: (Theme.ltr ? "Gregorian" : "میلادی"); selected: root.p-gregorian; clicked => { root.set-calendar(true); } }
+                        Btn { row: 0; col: Theme.ltr ? 0 : 2; text: (Theme.ltr ? "Jalali" : "شمسی"); selected: !root.p-gregorian; clicked => { root.set-calendar(false); } }
                     }
-                    Hint { text: "ماه تولد"; }
+                    Hint { text: (Theme.ltr ? "Birth month" : "ماه تولد"); }
                     GridLayout {
                         spacing: 6px;
                         for m[i] in root.months: Btn {
                             row: i / 4;
-                            col: 3 - mod(i, 4);
+                            col: Theme.ltr ? mod(i, 4) : 3 - mod(i, 4);
                             text: m;
                             selected: root.p-month == i + 1;
                             clicked => { root.p-month = i + 1; }
                         }
                     }
-                    HorizontalLayout {
+                    GridLayout {
                         spacing: 10px;
-                        Field { label: "سال (اختیاری)"; value <=> root.p-year; }
-                        Field { label: "روز"; value <=> root.p-day; }
+                        Field { row: 0; col: Theme.ltr ? 1 : 0; label: (Theme.ltr ? "Year (optional)" : "سال (اختیاری)"); value <=> root.p-year; }
+                        Field { row: 0; col: Theme.ltr ? 0 : 1; label: (Theme.ltr ? "Day" : "روز"); value <=> root.p-day; }
                     }
-                    Field { label: "یادداشت (مثلاً ایده‌ی کادو)"; value <=> root.p-note; }
+                    Field { label: (Theme.ltr ? "Note (e.g. gift ideas)" : "یادداشت (مثلاً ایده‌ی کادو)"); value <=> root.p-note; }
+                    GridLayout {
+                        spacing: 10px;
+                        Field { row: 0; col: Theme.ltr ? 1 : 0; label: (Theme.ltr ? "Telegram username (for greetings)" : "یوزرنیم تلگرام (برای تبریک)"); value <=> root.p-telegram; ltr: true; }
+                        Field { row: 0; col: Theme.ltr ? 0 : 1; label: (Theme.ltr ? "Mobile number" : "شماره موبایل"); value <=> root.p-phone; ltr: true; }
+                    }
+                    GridLayout {
+                        spacing: 8px;
+                        if root.p-song != "": Btn { row: 0; col: Theme.ltr ? 2 : 0; text: (Theme.ltr ? "Remove song" : "حذف آهنگ"); clicked => { root.drop-song(); } }
+                        Btn { row: 0; col: Theme.ltr ? 1 : 1; text: (Theme.ltr ? "Choose song" : "انتخاب آهنگ"); clicked => { root.pick-song(); } }
+                        Label { row: 0; col: Theme.ltr ? 0 : 2; horizontal-stretch: 1; overflow: elide; text: root.p-song == "" ? (Theme.ltr ? "Birthday song: default" : "آهنگ روز تولد: پیش‌فرض") : (Theme.ltr ? "Birthday song: " : "آهنگ روز تولد: ") + root.p-song; }
+                    }
                 }
-                HorizontalLayout {
-                    alignment: end;
+                GridLayout {
+                    
                     spacing: 8px;
-                    Btn { text: "انصراف"; clicked => { root.page = 0; } }
-                    Btn { text: "ذخیره"; primary: true; width: 120px; clicked => { root.save-person(); } }
+Rectangle { row: 0; col: Theme.ltr ? 2 : 0; horizontal-stretch: 1; }
+                    Btn { row: 0; col: Theme.ltr ? 1 : 1; text: (Theme.ltr ? "Cancel" : "انصراف"); clicked => { root.page = 0; } }
+                    Btn { row: 0; col: Theme.ltr ? 0 : 2; text: (Theme.ltr ? "Save" : "ذخیره"); primary: true; width: 120px; clicked => { root.save-person(); } }
                 }
             } }
 
@@ -329,155 +370,273 @@ export component App inherits Window {
                     alignment: start;
                     spacing: 14px;
                     padding-right: 14px;
-                    Title { text: "اطلاع‌رسانی"; }
+                    Title { text: (Theme.ltr ? "Notifications" : "اطلاع‌رسانی"); }
                     Card {
-                        Hint { text: "کی خبر بدم؟"; }
-                        HorizontalLayout {
-                            alignment: end;
+                        Hint { text: (Theme.ltr ? "How long before should I remind you?" : "کی خبر بدم؟"); }
+                        GridLayout {
+                            
                             spacing: 6px;
-                            for t[i] in ["۳۰ روز قبل", "۱۴ روز قبل", "یک هفته قبل", "۳ روز قبل", "روز قبل", "روز تولد"]: Btn {
+Rectangle { row: 0; col: Theme.ltr ? 1 : 0; horizontal-stretch: 1; }
+                            for t[i] in [(Theme.ltr ? "30 days" : "۳۰ روز قبل"), (Theme.ltr ? "14 days" : "۱۴ روز قبل"), (Theme.ltr ? "1 week" : "یک هفته قبل"), (Theme.ltr ? "3 days" : "۳ روز قبل"), (Theme.ltr ? "1 day" : "روز قبل"), (Theme.ltr ? "On the day" : "روز تولد")]: Btn { row: 0; col: 1 + (Theme.ltr ? i : 5 - i);
                                 text: t;
                                 selected: root.offsets[i];
                                 clicked => { root.offsets[i] = !root.offsets[i]; }
                             }
                         }
-                        HorizontalLayout {
+                        GridLayout {
                             spacing: 10px;
-                            Field { label: "تکرار روز تولد، هر چند ساعت (۰ = خاموش)"; value <=> root.nag; }
-                            Field { label: "ساعت اعلان"; value <=> root.time; placeholder: "09:00"; ltr: true; }
+                            Field { row: 0; col: Theme.ltr ? 1 : 0; label: (Theme.ltr ? "Repeat on the day every N hours (0 = off)" : "تکرار روز تولد، هر چند ساعت (۰ = خاموش)"); value <=> root.nag; }
+                            Field { row: 0; col: Theme.ltr ? 0 : 1; label: (Theme.ltr ? "Reminder time" : "ساعت اعلان"); value <=> root.time; placeholder: "09:00"; ltr: true; }
                         }
                     }
                     Card {
-                        HorizontalLayout {
-                            Btn { text: root.tg-on ? "روشن" : "خاموش"; selected: root.tg-on; width: 80px; clicked => { root.tg-on = !root.tg-on; } }
-                            Label { text: "بات تلگرام"; font-weight: 700; font-size: 16px; }
+                        GridLayout {
+                            Btn { row: 0; col: Theme.ltr ? 1 : 0; text: root.tg-on ? (Theme.ltr ? "On" : "روشن") : (Theme.ltr ? "Off" : "خاموش"); selected: root.tg-on; width: 80px; clicked => { root.tg-on = !root.tg-on; } }
+                            Label { row: 0; col: Theme.ltr ? 0 : 1; text: (Theme.ltr ? "Telegram bot" : "بات تلگرام"); font-weight: 700; font-size: 16px; }
                         }
-                        Hint { text: "از BotFather@ یه بات بساز، توکنش رو بذار، یه پیام به بات بده و «پیدا کردن chat id» رو بزن."; }
-                        Field { label: "توکن"; value <=> root.tg-token; ltr: true; input-type: password; }
+                        Hint { text: (Theme.ltr ? "Create a bot with @BotFather, paste its token, message the bot, then press Find chat id." : "از BotFather@ یه بات بساز، توکنش رو بذار، یه پیام به بات بده و «پیدا کردن chat id» رو بزن."); }
+                        Field { label: (Theme.ltr ? "Token" : "توکن"); value <=> root.tg-token; ltr: true; input-type: password; }
                         Field { label: "chat id"; value <=> root.tg-chat; ltr: true; }
-                        Field { label: "پروکسی (اختیاری)"; value <=> root.tg-proxy; placeholder: "socks5://127.0.0.1:10808"; ltr: true; }
-                        HorizontalLayout {
-                            alignment: end;
+                        Field { label: (Theme.ltr ? "Proxy (optional)" : "پروکسی (اختیاری)"); value <=> root.tg-proxy; placeholder: "socks5://127.0.0.1:10808"; ltr: true; }
+                        GridLayout {
+                            
                             spacing: 8px;
-                            Btn { text: "پیام آزمایشی"; clicked => { root.test-telegram(); } }
-                            Btn { text: "پیدا کردن chat id"; clicked => { root.find-chat(); } }
+Rectangle { row: 0; col: Theme.ltr ? 2 : 0; horizontal-stretch: 1; }
+                            Btn { row: 0; col: Theme.ltr ? 1 : 1; text: (Theme.ltr ? "Test message" : "پیام آزمایشی"); clicked => { root.test-telegram(); } }
+                            Btn { row: 0; col: Theme.ltr ? 0 : 2; text: (Theme.ltr ? "Find chat id" : "پیدا کردن chat id"); clicked => { root.find-chat(); } }
                         }
                     }
                     Card {
-                        HorizontalLayout {
-                            Btn { text: root.sms-on ? "روشن" : "خاموش"; selected: root.sms-on; width: 80px; clicked => { root.sms-on = !root.sms-on; } }
-                            Label { text: "پنل پیامکی"; font-weight: 700; font-size: 16px; }
+                        GridLayout {
+                            Btn { row: 0; col: Theme.ltr ? 1 : 0; text: root.sms-on ? (Theme.ltr ? "On" : "روشن") : (Theme.ltr ? "Off" : "خاموش"); selected: root.sms-on; width: 80px; clicked => { root.sms-on = !root.sms-on; } }
+                            Label { row: 0; col: Theme.ltr ? 0 : 1; text: (Theme.ltr ? "SMS panel" : "پنل پیامکی"); font-weight: 700; font-size: 16px; }
                         }
-                        Hint { text: "آدرس API پنل خودت رو بذار. ‏{to} شماره‌ی تو و ‏{message} متن یادآوری می‌شه."; }
-                        HorizontalLayout {
-                            alignment: end;
+                        Hint { text: (Theme.ltr ? "Your panel's API address. {to} is your number and {message} the reminder text." : "آدرس API پنل خودت رو بذار. ‏{to} شماره‌ی تو و ‏{message} متن یادآوری می‌شه."); }
+                        GridLayout {
+                            
                             spacing: 8px;
-                            Btn { text: "نمونه‌ی کاوه‌نگار"; clicked => { root.preset-kavenegar(); } }
-                            Btn { text: "POST"; selected: root.sms-post; clicked => { root.sms-post = true; } }
-                            Btn { text: "GET"; selected: !root.sms-post; clicked => { root.sms-post = false; } }
+Rectangle { row: 0; col: Theme.ltr ? 3 : 0; horizontal-stretch: 1; }
+                            Btn { row: 0; col: Theme.ltr ? 2 : 1; text: (Theme.ltr ? "Kavenegar sample" : "نمونه‌ی کاوه‌نگار"); clicked => { root.preset-kavenegar(); } }
+                            Btn { row: 0; col: Theme.ltr ? 1 : 2; text: "POST"; selected: root.sms-post; clicked => { root.sms-post = true; } }
+                            Btn { row: 0; col: Theme.ltr ? 0 : 3; text: "GET"; selected: !root.sms-post; clicked => { root.sms-post = false; } }
                         }
-                        Field { label: "آدرس (URL)"; value <=> root.sms-url; ltr: true; }
-                        Field { label: "شماره‌ی خودت"; value <=> root.sms-to; ltr: true; }
-                        Hint { text: "هدرها (هر خط یکی، اختیاری)"; }
+                        Field { label: (Theme.ltr ? "URL" : "آدرس (URL)"); value <=> root.sms-url; ltr: true; }
+                        Field { label: (Theme.ltr ? "Your number" : "شماره‌ی خودت"); value <=> root.sms-to; ltr: true; }
+                        Hint { text: (Theme.ltr ? "Headers (one per line, optional)" : "هدرها (هر خط یکی، اختیاری)"); }
                         TextEdit { height: 60px; text <=> root.sms-headers; }
-                        Hint { text: "بدنه‌ی درخواست (فقط POST)"; }
+                        Hint { text: (Theme.ltr ? "Request body (POST only)" : "بدنه‌ی درخواست (فقط POST)"); }
                         TextEdit { height: 80px; text <=> root.sms-body; wrap: word-wrap; }
-                        HorizontalLayout {
-                            alignment: end;
-                            Btn { text: "پیامک آزمایشی"; clicked => { root.test-sms(); } }
+                        GridLayout {
+                            
+Rectangle { row: 0; col: Theme.ltr ? 1 : 0; horizontal-stretch: 1; }
+                            Btn { row: 0; col: Theme.ltr ? 0 : 1; text: (Theme.ltr ? "Test SMS" : "پیامک آزمایشی"); clicked => { root.test-sms(); } }
                         }
                     }
-                    HorizontalLayout {
-                        alignment: end;
-                        Btn { text: "ذخیره‌ی تنظیمات"; primary: true; width: 160px; clicked => { root.save-settings(); } }
+                    GridLayout {
+                        
+Rectangle { row: 0; col: Theme.ltr ? 1 : 0; horizontal-stretch: 1; }
+                        Btn { row: 0; col: Theme.ltr ? 0 : 1; text: (Theme.ltr ? "Save settings" : "ذخیره‌ی تنظیمات"); primary: true; width: 160px; clicked => { root.save-settings(); } }
                     }
                 }
             }
 
-            if root.page == 3: VerticalLayout {
+            if root.page == 3: ScrollView { VerticalLayout {
                 alignment: start;
+                padding-right: 14px;
                 spacing: 14px;
-                Title { text: "همگام‌سازی با گوشی"; }
+                Title { text: (Theme.ltr ? "Sync with phone" : "همگام‌سازی با گوشی"); }
                 Card {
-                    Hint { text: "گوشی و پی‌سی روی یه وای‌فای باشن و این برنامه باز باشه. کد زیر رو یک بار توی گوشی وارد کن؛ بعدش خودکار همگام می‌شه."; }
-                    Label { text: root.code; font-size: 28px; font-weight: 700; horizontal-alignment: center; color: Theme.accent; }
-                    Label { text: "IP این کامپیوتر: " + root.address; horizontal-alignment: center; }
-                    Hint { text: "فقط لیست تولدها منتقل می‌شه (رمزنگاری‌شده). توکن و تنظیمات پیامک منتقل نمی‌شن."; }
-                    HorizontalLayout {
-                        alignment: end;
-                        Btn { text: "ساخت کد جدید"; clicked => { root.renew-code(); } }
+                    Hint { text: (Theme.ltr ? "Keep the phone and PC on the same Wi-Fi with this app open. Pair once; after that they sync on their own." : "گوشی و پی‌سی روی یه وای‌فای باشن و این برنامه باز باشه. کد زیر رو یک بار توی گوشی وارد کن؛ بعدش خودکار همگام می‌شه."); }
+                    GridLayout {
+                        
+Rectangle { row: 0; col: Theme.ltr ? 2 : 0; horizontal-stretch: 1; }
+                        Rectangle { row: 0; col: Theme.ltr ? 1 : 1;
+                            width: 200px;
+                            height: 200px;
+                            border-radius: 12px;
+                            background: white;
+                            Image { x: 16px; y: 16px; width: 168px; height: 168px; source: root.qr; image-rendering: pixelated; }
+                        }
+Rectangle { row: 0; col: Theme.ltr ? 0 : 2; horizontal-stretch: 1; }
+                    }
+                    Hint { text: (Theme.ltr ? "On the phone, open Sync and tap Scan QR." : "توی گوشی، بخش همگام‌سازی، «اسکن QR» رو بزن."); horizontal-alignment: center; }
+                    Label { text: root.code; font-size: 22px; font-weight: 700; horizontal-alignment: center; color: Theme.accent; }
+                    Label { text: (Theme.ltr ? "This computer's IP: " : "IP این کامپیوتر: ") + root.address; horizontal-alignment: center; }
+                    Hint { text: (Theme.ltr ? "Only the birthday list is transferred, encrypted. Tokens and SMS settings stay here." : "فقط لیست تولدها منتقل می‌شه (رمزنگاری‌شده). توکن و تنظیمات پیامک منتقل نمی‌شن."); }
+                    GridLayout {
+                        
+Rectangle { row: 0; col: Theme.ltr ? 1 : 0; horizontal-stretch: 1; }
+                        Btn { row: 0; col: Theme.ltr ? 0 : 1; text: (Theme.ltr ? "New code" : "ساخت کد جدید"); clicked => { root.renew-code(); } }
                     }
                 }
-            }
+            } }
 
-            if root.page == 4: VerticalLayout {
+            if root.page == 4: GridLayout {
                 spacing: 12px;
-                HorizontalLayout {
-                    spacing: 8px;
-                    Btn { width: 44px; icon: @image-url("../assets/icons/chevron-left.svg"); has-icon: true; clicked => { root.move-month(1); } }
-                    Btn { width: 44px; icon: @image-url("../assets/icons/chevron-right.svg"); has-icon: true; clicked => { root.move-month(-1); } }
-                    Rectangle { }
-                    Title { text: root.month-title; }
-                }
-                HorizontalLayout {
-                    spacing: 4px;
-                    for d in ["ج", "پ", "چ", "س", "د", "ی", "ش"]: Text { text: d; color: Theme.dim; horizontal-alignment: center; horizontal-stretch: 1; }
-                }
-                grid := Rectangle {
-                    vertical-stretch: 1;
-                    for d[i] in root.days: Rectangle {
-                        property <int> slot: root.blanks + i;
-                        x: (6 - mod(self.slot, 7)) * (grid.width / 7) + 2px;
-                        y: floor(self.slot / 7) * (grid.height / 6) + 2px;
-                        width: grid.width / 7 - 4px;
-                        height: grid.height / 6 - 4px;
-                        border-radius: 10px;
-                        background: d.count > 0 ? Theme.accent-soft : cell.has-hover ? Theme.card : Theme.panel;
-                        border-width: root.selected-day == i + 1 ? 2px : d.today ? 1px : 0px;
-                        border-color: root.selected-day == i + 1 ? Theme.accent : Theme.dim;
-                        Text { x: parent.width - self.width - 7px; y: 3px; text: d.number; color: d.today ? Theme.accent : Theme.text; font-weight: d.today ? 700 : 400; font-size: 13px; }
-                        if d.count > 0: Avatar { x: 6px; y: parent.height - self.height - 5px; size: min(34px, parent.height - 12px); photo: d.photo; has-photo: d.has-photo; initial: d.initial; highlight: true; }
-                        if d.count > 1: Text { x: 44px; y: parent.height - 22px; text: d.more; color: Theme.accent; font-size: 12px; }
-                        cell := TouchArea { mouse-cursor: pointer; clicked => { root.select-day(i + 1); } }
+                // Listed left to right for Persian: day panel, then the month.
+                Rectangle { row: 0; col: Theme.ltr ? 1 : 0;
+                    width: 224px;
+                    horizontal-stretch: 0;
+                    border-radius: 18px;
+                    background: Theme.panel;
+                    VerticalLayout {
+                        padding: 14px;
+                        spacing: 10px;
+                        alignment: start;
+                        Text { text: root.day-title; color: Theme.text; font-size: 17px; font-weight: 700; horizontal-alignment: center; }
+                        for f in root.day-people: Rectangle {
+                            height: 200px;
+                            border-radius: 14px;
+                            background: Theme.card;
+                            VerticalLayout {
+                                padding: 10px;
+                                spacing: 6px;
+                                GridLayout { 
+Rectangle { row: 0; col: Theme.ltr ? 2 : 0; horizontal-stretch: 1; } Avatar { row: 0; col: Theme.ltr ? 1 : 1; size: 76px; photo: f.photo; has-photo: f.has-photo; initial: f.initial; highlight: true; }
+Rectangle { row: 0; col: Theme.ltr ? 0 : 2; horizontal-stretch: 1; } }
+                                Text { text: f.name; color: Theme.text; font-weight: 700; font-size: 15px; horizontal-alignment: center; overflow: elide; }
+                                Text { text: f.subtitle; color: Theme.dim; font-size: 11px; horizontal-alignment: center; overflow: elide; }
+                                GridLayout {
+                                    
+                                    spacing: 6px;
+Rectangle { row: 0; col: Theme.ltr ? 4 : 0; horizontal-stretch: 1; }
+                                    Btn { row: 0; col: Theme.ltr ? 3 : 1; width: 40px; icon: @image-url("../assets/icons/pencil.svg"); has-icon: true; clicked => { root.edit(f.id); } }
+                                    Btn { row: 0; col: Theme.ltr ? 2 : 2; width: 40px; icon: @image-url("../assets/icons/copy.svg"); has-icon: true; clicked => { root.copy-greeting(f.name); } }
+                                    if f.telegram: Btn { row: 0; col: Theme.ltr ? 1 : 3; width: 40px; icon: @image-url("../assets/icons/send.svg"); has-icon: true; clicked => { root.greet-telegram(f.id); } }
+Rectangle { row: 0; col: Theme.ltr ? 0 : 4; horizontal-stretch: 1; }
+                                }
+                            }
+                        }
+                        Btn { text: (Theme.ltr ? "Add on this day" : "افزودن در این روز"); icon: @image-url("../assets/icons/plus.svg"); has-icon: true; primary: root.day-people.length == 0; clicked => { root.new-on-day(); } }
+                        if root.day-people.length == 0: Hint { text: (Theme.ltr ? "Coming up" : "نزدیک‌ترین تولدها"); horizontal-alignment: center; }
+                        for f in root.coming: Rectangle {
+                            visible: root.day-people.length == 0;
+                            height: root.day-people.length == 0 ? 50px : 0px;
+                            GridLayout {
+                                spacing: 8px;
+                                VerticalLayout { row: 0; col: Theme.ltr ? 1 : 0;
+                                    horizontal-stretch: 1;
+                                    alignment: center;
+                                    Label { text: f.name; overflow: elide; }
+                                    Hint { text: f.countdown; wrap: no-wrap; }
+                                }
+                                VerticalLayout { row: 0; col: Theme.ltr ? 0 : 1; alignment: center; Avatar { size: 38px; photo: f.photo; has-photo: f.has-photo; initial: f.initial; } }
+                            }
+                        }
                     }
                 }
-                Rectangle {
-                    height: 66px;
-                    vertical-stretch: 0;
-                    border-radius: 12px;
-                    background: Theme.panel;
-                    HorizontalLayout {
-                        padding: 10px;
-                        spacing: 14px;
-                        Btn { text: "افزودن در این روز"; icon: @image-url("../assets/icons/plus.svg"); has-icon: true; clicked => { root.new-on-day(); } }
-                        Rectangle { horizontal-stretch: 1; }
-                        if root.day-people.length == 0: Label { text: "تو این روز تولدی نیست"; color: Theme.dim; }
-                        for f in root.day-people: HorizontalLayout {
+
+                VerticalLayout { row: 0; col: Theme.ltr ? 0 : 1;
+                    spacing: 8px;
+                    horizontal-stretch: 1;
+                    Rectangle {
+                        height: 92px;
+                        vertical-stretch: 0;
+                        border-radius: 18px;
+                        background: [
+                            @linear-gradient(120deg, #2f9e6e 0%, #8ac44a 100%),
+                            @linear-gradient(120deg, #e8890c 0%, #e8505b 100%),
+                            @linear-gradient(120deg, #c2552d 0%, #8a3b6b 100%),
+                            @linear-gradient(120deg, #2f7fd0 0%, #6a55c9 100%),
+                        ][root.season];
+                        GridLayout {
+                            padding: 14px;
                             spacing: 6px;
-                            VerticalLayout { alignment: center; Btn { width: 40px; icon: @image-url("../assets/icons/pencil.svg"); has-icon: true; clicked => { root.edit(f.id); } } }
-                            Label { text: f.name; }
-                            Avatar { size: 44px; photo: f.photo; has-photo: f.has-photo; initial: f.initial; }
+                            VerticalLayout { row: 0; col: Theme.ltr ? 4 : 0; alignment: center; Btn { width: 36px; icon: Theme.ltr ? @image-url("../assets/icons/chevron-right.svg") : @image-url("../assets/icons/chevron-left.svg"); has-icon: true; clicked => { root.move-month(1); } } }
+                            VerticalLayout { row: 0; col: Theme.ltr ? 3 : 1; alignment: center; Btn { width: 36px; icon: Theme.ltr ? @image-url("../assets/icons/chevron-left.svg") : @image-url("../assets/icons/chevron-right.svg"); has-icon: true; clicked => { root.move-month(-1); } } }
+                            VerticalLayout { row: 0; col: Theme.ltr ? 2 : 2; alignment: center; Btn { text: (Theme.ltr ? "Today" : "امروز"); clicked => { root.open-calendar(); } } }
+                            Rectangle { row: 0; col: Theme.ltr ? 1 : 3; horizontal-stretch: 1; }
+                            VerticalLayout { row: 0; col: Theme.ltr ? 0 : 4;
+                                alignment: center;
+                                Label { text: root.month-title; color: white; font-size: 26px; font-weight: 700; }
+                                Label { text: root.month-other + "  •  " + root.month-count; color: #ffffffd0; font-size: 12px; }
+                            }
+                        }
+                    }
+                    GridLayout {
+                        
+                        spacing: 6px;
+Rectangle { row: 0; col: Theme.ltr ? 3 : 0; horizontal-stretch: 1; }
+                        Btn { row: 0; col: Theme.ltr ? 2 : 1; text: (Theme.ltr ? "Gregorian" : "میلادی"); selected: root.gregorian-view; clicked => { root.set-view(true); } }
+                        Btn { row: 0; col: Theme.ltr ? 1 : 2; text: (Theme.ltr ? "Jalali" : "شمسی"); selected: !root.gregorian-view; clicked => { root.set-view(false); } }
+Rectangle { row: 0; col: Theme.ltr ? 0 : 3; horizontal-stretch: 1; }
+                    }
+                    Rectangle {
+                        height: 20px;
+                        vertical-stretch: 0;
+                        for d[i] in root.weekdays: Text {
+                            x: (Theme.ltr ? i : 6 - i) * (parent.width / 7);
+                            width: parent.width / 7;
+                            text: d;
+                            color: Theme.dim;
+                            horizontal-alignment: center;
+                        }
+                    }
+                    grid := Rectangle {
+                        vertical-stretch: 1;
+                        for d[i] in root.days: Rectangle {
+                            property <int> slot: root.blanks + i;
+                            property <int> column: mod(self.slot, 7);
+                            x: (Theme.ltr ? self.column : 6 - self.column) * (grid.width / 7) + 2px;
+                            y: floor(self.slot / 7) * (grid.height / 6) + 2px;
+                            width: grid.width / 7 - 4px;
+                            height: grid.height / 6 - 4px;
+                            border-radius: 12px;
+                            background: d.count > 0 ? Theme.accent-soft : cell.has-hover ? Theme.card : Theme.panel;
+                            border-width: root.selected-day == i + 1 ? 2px : 0px;
+                            border-color: Theme.accent;
+                            animate background { duration: 140ms; }
+                            // Today sits in a filled disc.
+                            Rectangle {
+                                x: Theme.ltr ? 4px : parent.width - self.width - 4px;
+                                y: 3px;
+                                width: 20px;
+                                height: 20px;
+                                border-radius: 10px;
+                                background: d.today ? Theme.accent : transparent;
+                                Text { text: d.label; font-size: 12px; font-weight: d.today || d.count > 0 ? 700 : 400; color: d.today ? Theme.on-accent : d.weekend ? Theme.accent : Theme.text; }
+                            }
+                            Text {
+                                x: Theme.ltr ? parent.width - self.width - 6px : 6px;
+                                y: 5px;
+                                text: d.other;
+                                font-size: 9px;
+                                color: Theme.dim;
+                            }
+                            if d.count > 0: Avatar {
+                                x: (parent.width - self.width) / 2;
+                                y: parent.height - self.height - 4px;
+                                size: min(40px, parent.height - 24px);
+                                photo: d.photo;
+                                has-photo: d.has-photo;
+                                initial: d.initial;
+                                highlight: true;
+                            }
+                            if d.count > 1: Text { x: Theme.ltr ? parent.width - self.width - 5px : 5px; y: parent.height - 18px; text: d.more; color: Theme.accent; font-size: 11px; font-weight: 700; }
+                            cell := TouchArea { mouse-cursor: pointer; clicked => { root.select-day(i + 1); } }
                         }
                     }
                 }
             }
 
-            if root.page == 5: VerticalLayout {
+            if root.page == 5: ScrollView { VerticalLayout {
                 alignment: start;
+                padding-right: 14px;
                 spacing: 14px;
-                Title { text: "ظاهر و رفتار"; }
+                Title { text: (Theme.ltr ? "Appearance" : "ظاهر و رفتار"); }
                 Card {
-                    Hint { text: "تم برنامه"; }
-                    HorizontalLayout {
-                        alignment: end;
+                    Hint { text: (Theme.ltr ? "Theme" : "تم برنامه"); }
+                    GridLayout {
+                        
                         spacing: 8px;
+Rectangle { row: 0; col: Theme.ltr ? 1 : 0; horizontal-stretch: 1; }
                         for t[i] in [
-                            { name: "روشن", color: #e0486b },
-                            { name: "بنفش", color: #b78bff },
-                            { name: "جنگلی", color: #5fd08a },
-                            { name: "اقیانوسی", color: #4fb6ff },
-                            { name: "مرجانی", color: #ff7a70 },
-                        ]: Rectangle {
+                            { name: (Theme.ltr ? "Light" : "روشن"), color: #e0486b },
+                            { name: (Theme.ltr ? "Violet" : "بنفش"), color: #b78bff },
+                            { name: (Theme.ltr ? "Forest" : "جنگلی"), color: #5fd08a },
+                            { name: (Theme.ltr ? "Ocean" : "اقیانوسی"), color: #4fb6ff },
+                            { name: (Theme.ltr ? "Coral" : "مرجانی"), color: #ff7a70 },
+                        ]: Rectangle { row: 0; col: 1 + (Theme.ltr ? i : 4 - i);
                             property <int> theme: 4 - i;
                             width: 92px;
                             height: 72px;
@@ -488,7 +647,9 @@ export component App inherits Window {
                             VerticalLayout {
                                 alignment: center;
                                 spacing: 6px;
-                                HorizontalLayout { alignment: center; Rectangle { width: 26px; height: 26px; border-radius: 13px; background: t.color; } }
+                                GridLayout { 
+Rectangle { row: 0; col: Theme.ltr ? 2 : 0; horizontal-stretch: 1; } Rectangle { row: 0; col: Theme.ltr ? 1 : 1; width: 26px; height: 26px; border-radius: 13px; background: t.color; }
+Rectangle { row: 0; col: Theme.ltr ? 0 : 2; horizontal-stretch: 1; } }
                                 Text { text: t.name; color: Theme.text; horizontal-alignment: center; }
                             }
                             TouchArea { mouse-cursor: pointer; clicked => { root.pick-theme(parent.theme); } }
@@ -496,20 +657,41 @@ export component App inherits Window {
                     }
                 }
                 Card {
-                    HorizontalLayout {
-                        Btn { width: 90px; text: root.autostart ? "روشن" : "خاموش"; selected: root.autostart; clicked => { root.autostart = !root.autostart; root.look-changed(); } }
-                        Label { text: "اجرا با روشن شدن ویندوز (توی tray)"; horizontal-stretch: 1; }
+                    GridLayout {
+                        Btn { row: 0; col: Theme.ltr ? 1 : 0; width: 90px; text: root.autostart ? (Theme.ltr ? "On" : "روشن") : (Theme.ltr ? "Off" : "خاموش"); selected: root.autostart; clicked => { root.autostart = !root.autostart; root.look-changed(); } }
+                        Label { row: 0; col: Theme.ltr ? 0 : 1; text: (Theme.ltr ? "Start with Windows (in the tray)" : "اجرا با روشن شدن ویندوز (توی tray)"); horizontal-stretch: 1; }
                     }
-                    HorizontalLayout {
-                        Btn { width: 90px; text: root.sound ? "روشن" : "خاموش"; selected: root.sound; clicked => { root.sound = !root.sound; root.look-changed(); } }
-                        Label { text: "صدای اعلان و جشن تولد"; horizontal-stretch: 1; }
+                    GridLayout {
+                        Btn { row: 0; col: Theme.ltr ? 1 : 0; width: 90px; text: root.sound ? (Theme.ltr ? "On" : "روشن") : (Theme.ltr ? "Off" : "خاموش"); selected: root.sound; clicked => { root.sound = !root.sound; root.look-changed(); } }
+                        Label { row: 0; col: Theme.ltr ? 0 : 1; text: (Theme.ltr ? "Notification and party sounds" : "صدای اعلان و جشن تولد"); horizontal-stretch: 1; }
                     }
-                    HorizontalLayout {
-                        alignment: end;
-                        Btn { text: "امتحان جشن تولد"; icon: @image-url("../assets/icons/party-popper.svg"); has-icon: true; clicked => { root.test-party(); } }
+                    GridLayout {
+                        
+Rectangle { row: 0; col: Theme.ltr ? 1 : 0; horizontal-stretch: 1; }
+                        Btn { row: 0; col: Theme.ltr ? 0 : 1; text: (Theme.ltr ? "Try the party" : "امتحان جشن تولد"); icon: @image-url("../assets/icons/party-popper.svg"); has-icon: true; clicked => { root.test-party(); } }
                     }
                 }
-            }
+                Card {
+                    GridLayout {
+                        spacing: 8px;
+                        Btn { row: 0; col: Theme.ltr ? 2 : 0; text: "English"; selected: Theme.ltr; clicked => { root.set-lang(true); } }
+                        Btn { row: 0; col: Theme.ltr ? 1 : 1; text: "فارسی"; selected: !Theme.ltr; clicked => { root.set-lang(false); } }
+                        Label { row: 0; col: Theme.ltr ? 0 : 2; text: (Theme.ltr ? "Language" : "زبان"); horizontal-stretch: 1; }
+                    }
+                }
+                Card {
+                    Label { text: (Theme.ltr ? "Backup and restore" : "بکاپ و بازیابی"); font-weight: 700; }
+                    Hint { text: (Theme.ltr ? "Birthdays, photos, songs and settings go into one encrypted file. Without the password it cannot be opened." : "تولدها، عکس‌ها، آهنگ‌ها و تنظیمات توی یه فایل رمزدار ذخیره می‌شن. رمز رو فراموش کنی، فایل باز نمی‌شه."); }
+                    Field { label: (Theme.ltr ? "Backup password (6+ characters)" : "رمز بکاپ (حداقل ۶ حرف)"); value <=> root.backup-password; ltr: true; input-type: password; }
+                    GridLayout {
+                        
+                        spacing: 8px;
+Rectangle { row: 0; col: Theme.ltr ? 2 : 0; horizontal-stretch: 1; }
+                        Btn { row: 0; col: Theme.ltr ? 1 : 1; text: (Theme.ltr ? "Restore from file" : "بازیابی از فایل"); clicked => { root.import-backup(); } }
+                        Btn { row: 0; col: Theme.ltr ? 0 : 2; text: (Theme.ltr ? "Create backup" : "ساخت بکاپ"); primary: true; clicked => { root.export-backup(); } }
+                    }
+                }
+            } }
 
             if root.status != "": Rectangle {
                 height: 40px;
@@ -521,25 +703,27 @@ export component App inherits Window {
             }
         }
 
-        Rectangle {
+        Rectangle { row: 0; col: Theme.ltr ? 0 : 1;
             width: 180px;
             background: Theme.panel;
             VerticalLayout {
                 padding: 14px;
                 spacing: 6px;
                 alignment: start;
-                HorizontalLayout {
+                GridLayout {
                     height: 48px;
-                    alignment: center;
+                    
                     spacing: 8px;
-                    Label { text: "یادت باشه"; font-size: 20px; font-weight: 700; }
-                    VerticalLayout { alignment: center; Icon { source: @image-url("../assets/icons/cake.svg"); width: 26px; height: 26px; } }
+Rectangle { row: 0; col: Theme.ltr ? 3 : 0; horizontal-stretch: 1; }
+                    Label { row: 0; col: Theme.ltr ? 2 : 1; text: (Theme.ltr ? "Yadet" : "یادت باشه"); font-size: 20px; font-weight: 700; }
+                    VerticalLayout { row: 0; col: Theme.ltr ? 1 : 2; alignment: center; Icon { source: @image-url("../assets/icons/cake.svg"); width: 26px; height: 26px; } }
+Rectangle { row: 0; col: Theme.ltr ? 0 : 3; horizontal-stretch: 1; }
                 }
-                Btn { text: "تولدها"; icon: @image-url("../assets/icons/gift.svg"); has-icon: true; selected: root.page == 0 || root.page == 1; clicked => { root.page = 0; } }
-                Btn { text: "تقویم"; icon: @image-url("../assets/icons/calendar-days.svg"); has-icon: true; selected: root.page == 4; clicked => { root.open-calendar(); root.page = 4; } }
-                Btn { text: "اطلاع‌رسانی"; icon: @image-url("../assets/icons/bell.svg"); has-icon: true; selected: root.page == 2; clicked => { root.page = 2; } }
-                Btn { text: "همگام‌سازی"; icon: @image-url("../assets/icons/refresh-cw.svg"); has-icon: true; selected: root.page == 3; clicked => { root.page = 3; } }
-                Btn { text: "ظاهر و رفتار"; icon: @image-url("../assets/icons/palette.svg"); has-icon: true; selected: root.page == 5; clicked => { root.page = 5; } }
+                Btn { text: (Theme.ltr ? "Birthdays" : "تولدها"); icon: @image-url("../assets/icons/gift.svg"); has-icon: true; selected: root.page == 0 || root.page == 1; clicked => { root.page = 0; } }
+                Btn { text: (Theme.ltr ? "Calendar" : "تقویم"); icon: @image-url("../assets/icons/calendar-days.svg"); has-icon: true; selected: root.page == 4; clicked => { root.open-calendar(); root.page = 4; } }
+                Btn { text: (Theme.ltr ? "Notifications" : "اطلاع‌رسانی"); icon: @image-url("../assets/icons/bell.svg"); has-icon: true; selected: root.page == 2; clicked => { root.page = 2; } }
+                Btn { text: (Theme.ltr ? "Sync" : "همگام‌سازی"); icon: @image-url("../assets/icons/refresh-cw.svg"); has-icon: true; selected: root.page == 3; clicked => { root.page = 3; } }
+                Btn { text: (Theme.ltr ? "Appearance" : "ظاهر و رفتار"); icon: @image-url("../assets/icons/palette.svg"); has-icon: true; selected: root.page == 5; clicked => { root.page = 5; } }
             }
         }
     }
@@ -561,9 +745,10 @@ export component App inherits Window {
         VerticalLayout {
             alignment: center;
             spacing: 16px;
-            HorizontalLayout {
-                alignment: center;
-                Rectangle {
+            GridLayout {
+                
+Rectangle { row: 0; col: Theme.ltr ? 2 : 0; horizontal-stretch: 1; }
+                Rectangle { row: 0; col: Theme.ltr ? 1 : 1;
                     width: 180px;
                     height: 180px;
                     Avatar {
@@ -576,13 +761,16 @@ export component App inherits Window {
                     }
                     if !root.party-has-photo: Image { width: 80px; height: 80px; source: @image-url("../assets/icons/cake.svg"); colorize: Theme.on-accent; }
                 }
+Rectangle { row: 0; col: Theme.ltr ? 0 : 2; horizontal-stretch: 1; }
             }
-            Text { text: "امروز تولد " + root.party-name + " است!"; color: white; font-size: 30px; font-weight: 700; horizontal-alignment: center; }
-            HorizontalLayout {
-                alignment: center;
+            Text { text: (Theme.ltr ? "It's " : "امروز تولد ") + root.party-name + (Theme.ltr ? "'s birthday today!" : " است!"); color: white; font-size: 30px; font-weight: 700; horizontal-alignment: center; }
+            GridLayout {
+                
                 spacing: 10px;
-                Btn { text: "کپی پیام تبریک"; icon: @image-url("../assets/icons/copy.svg"); has-icon: true; clicked => { root.copy-greeting(root.party-name); } }
-                Btn { text: "دیدم"; icon: @image-url("../assets/icons/check.svg"); has-icon: true; primary: true; width: 120px; clicked => { root.party-done(); } }
+Rectangle { row: 0; col: Theme.ltr ? 3 : 0; horizontal-stretch: 1; }
+                Btn { row: 0; col: Theme.ltr ? 2 : 1; text: (Theme.ltr ? "Copy greeting" : "کپی پیام تبریک"); icon: @image-url("../assets/icons/copy.svg"); has-icon: true; clicked => { root.copy-greeting(root.party-name); } }
+                Btn { row: 0; col: Theme.ltr ? 1 : 2; text: (Theme.ltr ? "Got it" : "دیدم"); icon: @image-url("../assets/icons/check.svg"); has-icon: true; primary: true; width: 120px; clicked => { root.party-done(); } }
+Rectangle { row: 0; col: Theme.ltr ? 0 : 3; horizontal-stretch: 1; }
             }
         }
     }

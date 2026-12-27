@@ -10,12 +10,15 @@ chrono = { version = "0.4", default-features = false, features = ["std", "clock"
 notify-rust = "4"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 base64 = "0.22"
+qrcode = { version = "0.14", default-features = false }
+open = "5"
 arboard = { version = "3", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 tray-icon = { version = "0.21", default-features = false }
 winreg = "0.55"
 rfd = "0.15"
+rodio = { version = "0.20", features = ["symphonia-aac", "symphonia-isomp4"] }
 
 [build-dependencies]
 slint-build = "1.19"

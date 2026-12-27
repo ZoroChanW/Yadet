@@ -44,8 +44,10 @@ object Reminders {
         val manager = NotificationManagerCompat.from(context)
         // Without permission, leave reminders pending instead of losing them.
         if (!manager.areNotificationsEnabled()) return
+        val ui = (Core.run(context, "get_config") as JSONObject).getJSONObject("ui")
+        val sound = ui.getBoolean("sound")
+        Lang.english = ui.optString("lang") == "en"
         createChannels(context)
-        val sound = (Core.run(context, "get_config") as JSONObject).getJSONObject("ui").getBoolean("sound")
         val list = Core.run(context, "take_local") as? JSONArray ?: return
         for (i in 0 until list.length()) {
             val r = list.getJSONObject(i)
@@ -68,12 +70,26 @@ object Reminders {
             if (today) {
                 val ack = Intent(context, AlarmReceiver::class.java).setAction(ACK).putExtra("id", id)
                 builder.addAction(
-                    R.drawable.ic_check, "دیدم",
+                    R.drawable.ic_check, tr("دیدم", "Got it"),
                     PendingIntent.getBroadcast(
                         context, id.hashCode(), ack,
                         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
                     )
                 )
+            }
+            if (today) {
+                runCatching {
+                    val links = Greet.links(context, id, r.getString("name"))
+                    (Greet.telegram(links) ?: Greet.sms(links) ?: Greet.share(links))
+                }.onSuccess { intent ->
+                    builder.addAction(
+                        R.drawable.ic_send, tr("تبریک", "Congratulate"),
+                        PendingIntent.getActivity(
+                            context, id.hashCode(), intent,
+                            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                        ),
+                    )
+                }
             }
             try {
                 manager.notify(id.hashCode(), builder.build())
@@ -85,7 +101,7 @@ object Reminders {
 
     /** Birthday-day notifications get their own jingle and vibration. */
     private fun createChannels(context: Context) {
-        val party = NotificationChannel(PARTY, "روز تولد", NotificationManager.IMPORTANCE_HIGH).apply {
+        val party = NotificationChannel(PARTY, tr("روز تولد", "Birthday"), NotificationManager.IMPORTANCE_HIGH).apply {
             setSound(
                 Uri.parse("android.resource://${context.packageName}/raw/party"),
                 AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION).build(),
@@ -95,7 +111,7 @@ object Reminders {
         }
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(
-            NotificationChannel(CHANNEL, "یادآوری تولد", NotificationManager.IMPORTANCE_HIGH)
+            NotificationChannel(CHANNEL, tr("یادآوری تولد", "Birthday reminders"), NotificationManager.IMPORTANCE_HIGH)
         )
         manager.createNotificationChannel(party)
     }

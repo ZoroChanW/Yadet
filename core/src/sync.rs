@@ -9,6 +9,7 @@ use chacha20poly1305::aead::Aead;
 use chacha20poly1305::{ChaCha20Poly1305, KeyInit, Nonce};
 use sha2::{Digest, Sha256};
 
+use crate::i18n::t;
 use crate::model::Person;
 use crate::store::{merge, random_bytes, Store};
 
@@ -40,31 +41,31 @@ fn write_frame(s: &mut TcpStream, code: &str, dir: u8, people: &[Person]) -> Res
     serde_json::to_writer(&mut plain, people).map_err(|e| e.to_string())?;
     let sealed = cipher
         .encrypt(Nonce::from_slice(&nonce), plain.as_slice())
-        .map_err(|_| "رمزنگاری ناموفق".to_string())?;
+        .map_err(|_| t("رمزنگاری ناموفق", "Encryption failed").to_string())?;
     let len = (sealed.len() + 12) as u32;
     s.write_all(&len.to_be_bytes())
         .and_then(|_| s.write_all(&nonce))
         .and_then(|_| s.write_all(&sealed))
-        .map_err(|_| "ارسال قطع شد".to_string())
+        .map_err(|_| t("ارسال قطع شد", "Sending was interrupted").to_string())
 }
 
 fn read_frame(s: &mut TcpStream, code: &str, dir: u8) -> Result<Vec<Person>, String> {
-    let lost = |_| "ارتباط قطع شد (کد اتصال رو چک کن)".to_string();
+    let lost = |_| t("ارتباط قطع شد (کد اتصال رو چک کن)", "Connection lost (check the pairing code)").to_string();
     let mut len = [0u8; 4];
     s.read_exact(&mut len).map_err(lost)?;
     let len = u32::from_be_bytes(len);
     if !(12..=MAX_FRAME).contains(&len) {
-        return Err("داده‌ی نامعتبر".into());
+        return Err(t("داده‌ی نامعتبر", "Invalid data").into());
     }
     let mut buf = vec![0u8; len as usize];
     s.read_exact(&mut buf).map_err(lost)?;
     let cipher = ChaCha20Poly1305::new(&hash("yadet-key", code).into());
     let plain = cipher
         .decrypt(Nonce::from_slice(&buf[..12]), &buf[12..])
-        .map_err(|_| "کد اتصال یکی نیست".to_string())?;
+        .map_err(|_| t("کد اتصال یکی نیست", "The pairing codes differ").to_string())?;
     match plain.split_first() {
         Some((&d, json)) if d == dir => serde_json::from_slice(json).map_err(|e| e.to_string()),
-        _ => Err("داده‌ی نامعتبر".into()),
+        _ => Err(t("داده‌ی نامعتبر", "Invalid data").into()),
     }
 }
 
@@ -132,7 +133,7 @@ pub fn discover(code: &str) -> Option<IpAddr> {
 
 pub fn exchange(store: &Store, code: &str, addr: SocketAddr) -> Result<(), String> {
     let mut s = TcpStream::connect_timeout(&addr, Duration::from_secs(4))
-        .map_err(|_| "به پی‌سی وصل نشد".to_string())?;
+        .map_err(|_| t("به پی‌سی وصل نشد", "Could not connect to the PC").to_string())?;
     timeouts(&s);
     write_frame(&mut s, code, b'C', &store.read()?.people)?;
     let theirs = read_frame(&mut s, code, b'S')?;
@@ -142,7 +143,7 @@ pub fn exchange(store: &Store, code: &str, addr: SocketAddr) -> Result<(), Strin
 /// Phone side. `host` may be empty to rely on discovery.
 pub fn sync_now(store: &Store, code: &str, host: &str) -> Result<(), String> {
     if normalize(code).len() < 16 {
-        return Err("کد اتصال کامل نیست".into());
+        return Err(t("کد اتصال کامل نیست", "The pairing code is incomplete").into());
     }
     let last = store.read()?.sync.host;
     let host = host.trim();
@@ -153,13 +154,13 @@ pub fn sync_now(store: &Store, code: &str, host: &str) -> Result<(), String> {
     } else if !last.is_empty() {
         last
     } else {
-        return Err("پی‌سی پیدا نشد؛ آدرس IP رو دستی وارد کن".into());
+        return Err(t("پی‌سی پیدا نشد؛ آدرس IP رو دستی وارد کن", "PC not found; enter its IP address").into());
     };
     let addr = (ip.as_str(), TCP_PORT)
         .to_socket_addrs()
         .ok()
         .and_then(|mut a| a.next())
-        .ok_or("آدرس نامعتبره")?;
+        .ok_or(t("آدرس نامعتبره", "Invalid address"))?;
     exchange(store, code, addr)?;
     store.update(|d| {
         d.sync.code = code.to_string();

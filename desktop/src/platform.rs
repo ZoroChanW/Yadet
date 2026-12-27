@@ -1,5 +1,7 @@
 //! Notifications everywhere; tray and autostart on Windows.
 use crate::App;
+use std::path::Path;
+use yadet_core::i18n::t;
 use slint::ComponentHandle;
 
 #[cfg(windows)]
@@ -7,7 +9,7 @@ const APP_ID: &str = "Zoro.Yadet";
 
 pub fn notify(title: &str, body: &str, sound: bool) {
     let mut n = notify_rust::Notification::new();
-    n.appname("یادت باشه").summary(title).body(body);
+    n.appname(t("یادت باشه", "Yadet")).summary(title).body(body);
     #[cfg(windows)]
     n.app_id(APP_ID);
     // Toasts are silent unless a sound is named.
@@ -29,10 +31,33 @@ mod imp {
     const NAME: &str = "Yadet";
 
     /// Lets toasts carry the app's own name instead of another program's.
-    pub fn play_party() {
-        #[link(name = "winmm")]
-        extern "system" {
-            fn PlaySoundW(sound: *const u8, module: *const core::ffi::c_void, flags: u32) -> i32;
+    #[link(name = "winmm")]
+    extern "system" {
+        fn PlaySoundW(sound: *const u8, module: *const core::ffi::c_void, flags: u32) -> i32;
+    }
+
+    thread_local! {
+        /// The audio device stays open while a custom song plays.
+        static SONG: std::cell::RefCell<Option<(rodio::OutputStream, rodio::Sink)>> =
+            const { std::cell::RefCell::new(None) };
+    }
+
+    fn start_song(path: &Path) -> Option<(rodio::OutputStream, rodio::Sink)> {
+        let file = std::io::BufReader::new(std::fs::File::open(path).ok()?);
+        let source = rodio::Decoder::new(file).ok()?;
+        let (stream, handle) = rodio::OutputStream::try_default().ok()?;
+        let sink = rodio::Sink::try_new(&handle).ok()?;
+        sink.append(source);
+        Some((stream, sink))
+    }
+
+    /// The person's own song, or the built-in jingle if there is none or it
+    /// cannot be played.
+    pub fn play_party(song: Option<&Path>) {
+        stop_party();
+        if let Some(playing) = song.and_then(start_song) {
+            SONG.set(Some(playing));
+            return;
         }
         static WAV: &[u8] = include_bytes!("../assets/party.wav");
         const ASYNC_MEMORY_NODEFAULT: u32 = 0x1 | 0x4 | 0x2;
@@ -41,10 +66,16 @@ mod imp {
         unsafe { PlaySoundW(WAV.as_ptr(), std::ptr::null(), ASYNC_MEMORY_NODEFAULT) };
     }
 
+    pub fn stop_party() {
+        SONG.set(None);
+        // SAFETY: a null sound stops whatever PlaySoundW is playing.
+        unsafe { PlaySoundW(std::ptr::null(), std::ptr::null(), 0) };
+    }
+
     pub fn register() {
         let path = format!(r"Software\Classes\AppUserModelId\{APP_ID}");
         if let Ok((key, _)) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(path) {
-            let _ = key.set_value("DisplayName", &"یادت باشه");
+            let _ = key.set_value("DisplayName", &"Yadet");
         }
     }
 
@@ -85,15 +116,15 @@ mod imp {
 
     pub fn run(ui: &App, hidden: bool) -> Result<(), Box<dyn std::error::Error>> {
         let menu = Menu::new();
-        let open = MenuItem::new("باز کردن", true, None);
-        let quit = MenuItem::new("خروج", true, None);
+        let open = MenuItem::new(t("باز کردن", "Open"), true, None);
+        let quit = MenuItem::new(t("خروج", "Quit"), true, None);
         menu.append(&open)?;
         menu.append(&quit)?;
         let (open_id, quit_id) = (open.id().clone(), quit.id().clone());
         let _tray = TrayIconBuilder::new()
             .with_menu(Box::new(menu))
             .with_menu_on_left_click(false)
-            .with_tooltip("یادت باشه")
+            .with_tooltip(t("یادت باشه", "Yadet"))
             .with_icon(icon())
             .build()?;
 
@@ -129,7 +160,9 @@ mod imp {
 mod imp {
     use super::*;
 
-    pub fn play_party() {}
+    pub fn play_party(_song: Option<&Path>) {}
+
+    pub fn stop_party() {}
 
     pub fn register() {}
 
@@ -147,4 +180,4 @@ mod imp {
     }
 }
 
-pub use imp::{autostart_enabled, play_party, register, run, set_autostart};
+pub use imp::{autostart_enabled, play_party, register, run, set_autostart, stop_party};

@@ -199,7 +199,7 @@ fn sms_request_reaches_the_panel_as_configured() {
 fn month_view_places_both_calendars_on_the_right_day() {
     let mut d = one_person();
     d.people.push(Person { calendar: Calendar::Gregorian, ..person("g", 12, 31, 0) });
-    let v = reminder::month_view(&d, 1405, 10, date("2026-12-26"));
+    let v = reminder::month_view(&d, Calendar::Jalali, 1405, 10, date("2026-12-26"));
     // 1 Dey 1405 is Tuesday 22 December 2026.
     assert_eq!((v.blanks, v.days.len()), (3, 30));
     assert_eq!(v.days[9].people.len(), 2);
@@ -211,4 +211,39 @@ fn month_view_places_both_calendars_on_the_right_day() {
 fn old_data_files_still_load_with_default_look() {
     let d: Data = serde_json::from_str(r#"{"people":[{"id":"a","name":"x","month":1,"day":1}]}"#).unwrap();
     assert_eq!((d.ui.theme.as_str(), d.ui.sound, d.people[0].photo.as_str()), ("coral", true, ""));
+}
+
+#[test]
+fn backup_restores_people_and_songs_only_with_the_password() {
+    let (a, b) = (Store::new(temp("bk-a")), Store::new(temp("bk-b")));
+    a.update(|d| d.people.push(person("abc", 1, 1, 0))).unwrap();
+    store::save_sound(&a, "abc", "MP3", b"tune").unwrap();
+    let file = temp("bk-file");
+    let path = file.to_str().unwrap();
+    yadet_core::backup::export(&a, "secret1", path).unwrap();
+    assert!(!std::fs::read(path).unwrap().windows(3).any(|w| w == b"abc"));
+    assert!(yadet_core::backup::import(&b, "secret2", path).is_err());
+    assert_eq!(yadet_core::backup::import(&b, "secret1", path).unwrap(), 1);
+    assert_eq!(std::fs::read(b.sound_path("abc").unwrap()).unwrap(), b"tune");
+}
+
+#[test]
+fn song_names_cannot_escape_the_folder() {
+    let s = Store::new(temp("snd"));
+    assert!(store::save_sound(&s, "../x", "mp3", b"a").is_err());
+    assert!(store::save_sound(&s, "ok", "exe", b"a").is_err());
+}
+
+#[test]
+fn greeting_links_and_pairing_codes() {
+    use yadet_core::share;
+    let p = Person { telegram: "@ali_1".into(), phone: "۰۹۱۲ ۳۴۵".into(), ..person("Ali", 1, 1, 0) };
+    let l = share::links(&p, 0);
+    assert!(l.telegram.starts_with("https://t.me/ali_1?text="), "{}", l.telegram);
+    assert!(l.sms.starts_with("sms:0912345?body="), "{}", l.sms);
+    let code = sync::new_code();
+    let uri = share::pairing_uri(&code, "192.168.1.5");
+    assert_eq!(share::parse_pairing(&uri), Some((code.clone(), "192.168.1.5".into())));
+    assert_eq!(share::parse_pairing(&share::pairing_uri(&code, "8.8.8.8")), Some((code, String::new())));
+    assert_eq!(share::parse_pairing("https://example.com"), None);
 }

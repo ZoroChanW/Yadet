@@ -3,6 +3,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use crate::i18n::t;
 use crate::model::{Data, Person};
 
 static LOCK: Mutex<()> = Mutex::new(());
@@ -20,9 +21,14 @@ impl Store {
     fn load(&self) -> Result<Data, String> {
         match fs::read(&self.path) {
             // A damaged file is an error, never silently replaced by an empty list.
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| format!("فایل داده خرابه: {e}")),
+            Ok(bytes) => {
+                let data: Data = serde_json::from_slice(&bytes)
+                    .map_err(|e| format!("{}: {e}", t("فایل داده خرابه", "The data file is damaged")))?;
+                crate::i18n::set_lang(&data.ui.lang);
+                Ok(data)
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Data::default()),
-            Err(e) => Err(format!("خواندن داده ناموفق: {e}")),
+            Err(e) => Err(format!("{}: {e}", t("خواندن داده ناموفق", "Could not read data"))),
         }
     }
 
@@ -37,7 +43,17 @@ impl Store {
             f.sync_all()?;
             fs::rename(&tmp, &self.path)
         };
-        write().map_err(|e| format!("ذخیره ناموفق: {e}"))
+        write().map_err(|e| format!("{}: {e}", t("ذخیره ناموفق", "Could not save")))
+    }
+
+    pub fn sounds_dir(&self) -> PathBuf {
+        self.path.with_file_name("sounds")
+    }
+
+    /// The custom song of one person, if the file is still there.
+    pub fn sound_path(&self, id: &str) -> Option<PathBuf> {
+        let name = self.read().ok()?.sounds.remove(id)?;
+        Some(self.sounds_dir().join(name)).filter(|p| p.is_file())
     }
 
     pub fn read(&self) -> Result<Data, String> {
@@ -50,6 +66,7 @@ impl Store {
         let mut data = self.load()?;
         let out = f(&mut data);
         self.save(&data)?;
+        crate::i18n::set_lang(&data.ui.lang);
         Ok(out)
     }
 }
@@ -99,4 +116,48 @@ pub fn merge(mine: &mut Vec<Person>, theirs: Vec<Person>) {
             }
         }
     }
+}
+
+pub const SOUND_TYPES: [&str; 6] = ["mp3", "wav", "ogg", "m4a", "aac", "flac"];
+const MAX_SOUND: usize = 15 * 1024 * 1024;
+
+fn valid_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric())
+}
+
+/// Copies a song into the app's folder and links it to the person.
+pub fn save_sound(store: &Store, id: &str, ext: &str, bytes: &[u8]) -> Result<(), String> {
+    let ext = ext.to_ascii_lowercase();
+    // The id becomes part of a file name, and may come from a synced peer.
+    if !valid_id(id) || !SOUND_TYPES.contains(&ext.as_str()) {
+        return Err(t("این نوع فایل صوتی پشتیبانی نمی‌شه", "This audio format is not supported").into());
+    }
+    if bytes.len() > MAX_SOUND {
+        return Err(t("فایل صوتی باید کمتر از ۱۵ مگابایت باشه", "The audio file must be under 15 MB").into());
+    }
+    remove_sound(store, id)?;
+    let name = format!("{id}.{ext}");
+    std::fs::create_dir_all(store.sounds_dir())
+        .and_then(|_| std::fs::write(store.sounds_dir().join(&name), bytes))
+        .map_err(|e| format!("{}: {e}", t("ذخیره‌ی صدا ناموفق", "Could not save the audio")))?;
+    store.update(|d| {
+        d.sounds.insert(id.to_string(), name);
+    })
+}
+
+pub fn set_sound(store: &Store, id: &str, source: &str) -> Result<(), String> {
+    let source = Path::new(source);
+    let ext = source.extension().and_then(|e| e.to_str()).unwrap_or_default();
+    let fail = || t("فایل صوتی خونده نشد", "Could not read the audio file").to_string();
+    if std::fs::metadata(source).map_err(|_| fail())?.len() > MAX_SOUND as u64 {
+        return Err(t("فایل صوتی باید کمتر از ۱۵ مگابایت باشه", "The audio file must be under 15 MB").into());
+    }
+    save_sound(store, id, ext, &std::fs::read(source).map_err(|_| fail())?)
+}
+
+pub fn remove_sound(store: &Store, id: &str) -> Result<(), String> {
+    if let Some(name) = store.update(|d| d.sounds.remove(id))? {
+        let _ = std::fs::remove_file(store.sounds_dir().join(name));
+    }
+    Ok(())
 }

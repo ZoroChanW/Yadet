@@ -1,6 +1,7 @@
 //! Telegram and SMS delivery. Errors never include the token or request URL.
 use std::time::Duration;
 
+use crate::i18n::t;
 use crate::model::{Sms, Telegram};
 
 fn agent(proxy: &str) -> Result<ureq::Agent, String> {
@@ -8,7 +9,7 @@ fn agent(proxy: &str) -> Result<ureq::Agent, String> {
         .timeout_global(Some(Duration::from_secs(20)))
         .http_status_as_error(false);
     if !proxy.trim().is_empty() {
-        let p = ureq::Proxy::new(proxy.trim()).map_err(|_| "آدرس پروکسی نامعتبره".to_string())?;
+        let p = ureq::Proxy::new(proxy.trim()).map_err(|_| t("آدرس پروکسی نامعتبره", "Invalid proxy address").to_string())?;
         cfg = cfg.proxy(Some(p));
     }
     Ok(cfg.build().into())
@@ -16,9 +17,9 @@ fn agent(proxy: &str) -> Result<ureq::Agent, String> {
 
 fn network_error(e: ureq::Error) -> String {
     match e {
-        ureq::Error::Timeout(_) => "پاسخی نیومد (اینترنت یا پروکسی رو چک کن)".into(),
-        ureq::Error::BadUri(_) => "آدرس نامعتبره".into(),
-        _ => "اتصال برقرار نشد (اینترنت یا پروکسی رو چک کن)".into(),
+        ureq::Error::Timeout(_) => t("پاسخی نیومد (اینترنت یا پروکسی رو چک کن)", "No response (check the internet or proxy)").into(),
+        ureq::Error::BadUri(_) => t("آدرس نامعتبره", "Invalid address").into(),
+        _ => t("اتصال برقرار نشد (اینترنت یا پروکسی رو چک کن)", "Could not connect (check the internet or proxy)").into(),
     }
 }
 
@@ -30,7 +31,7 @@ fn finish(res: Result<ureq::http::Response<ureq::Body>, ureq::Error>) -> Result<
         Ok(text)
     } else {
         let short: String = text.chars().take(200).collect();
-        Err(format!("خطای {}: {short}", status.as_u16()))
+        Err(format!("{} {}: {short}", t("خطای", "Error"), status.as_u16()))
     }
 }
 
@@ -45,35 +46,35 @@ pub fn url_encode(s: &str) -> String {
         .collect()
 }
 
-fn telegram_url(t: &Telegram, method: &str) -> Result<String, String> {
-    let token = t.token.trim();
+fn telegram_url(tg: &Telegram, method: &str) -> Result<String, String> {
+    let token = tg.token.trim();
     if token.is_empty() || !token.chars().all(|c| c.is_ascii_alphanumeric() || ":_-".contains(c)) {
-        return Err("توکن بات نامعتبره".into());
+        return Err(t("توکن بات نامعتبره", "Invalid bot token").into());
     }
     Ok(format!("https://api.telegram.org/bot{token}/{method}"))
 }
 
-pub fn send_telegram(t: &Telegram, text: &str) -> Result<(), String> {
-    if t.chat_id.trim().is_empty() {
-        return Err("chat id خالیه".into());
+pub fn send_telegram(tg: &Telegram, text: &str) -> Result<(), String> {
+    if tg.chat_id.trim().is_empty() {
+        return Err(t("chat id خالیه", "The chat id is empty").into());
     }
-    let body = serde_json::json!({ "chat_id": t.chat_id.trim(), "text": text }).to_string();
-    let res = agent(&t.proxy)?
-        .post(telegram_url(t, "sendMessage")?)
+    let body = serde_json::json!({ "chat_id": tg.chat_id.trim(), "text": text }).to_string();
+    let res = agent(&tg.proxy)?
+        .post(telegram_url(tg, "sendMessage")?)
         .header("Content-Type", "application/json")
         .send(body);
     finish(res).map(|_| ())
 }
 
 /// Reads the chat id of whoever last messaged the bot.
-pub fn find_chat_id(t: &Telegram) -> Result<String, String> {
-    let text = finish(agent(&t.proxy)?.get(telegram_url(t, "getUpdates")?).call())?;
-    let v: serde_json::Value = serde_json::from_str(&text).map_err(|_| "پاسخ نامعتبر".to_string())?;
+pub fn find_chat_id(tg: &Telegram) -> Result<String, String> {
+    let text = finish(agent(&tg.proxy)?.get(telegram_url(tg, "getUpdates")?).call())?;
+    let v: serde_json::Value = serde_json::from_str(&text).map_err(|_| t("پاسخ نامعتبر", "Invalid response").to_string())?;
     v["result"]
         .as_array()
         .and_then(|a| a.iter().rev().find_map(|u| u["message"]["chat"]["id"].as_i64()))
         .map(|id| id.to_string())
-        .ok_or_else(|| "اول توی تلگرام به بات یه پیام بده، بعد دوباره بزن".into())
+        .ok_or_else(|| t("اول توی تلگرام به بات یه پیام بده، بعد دوباره بزن", "Send your bot a message in Telegram first, then try again").into())
 }
 
 /// Fills {to} and {message}, escaped to suit where they are placed.
@@ -93,7 +94,7 @@ fn json_escape(s: &str) -> String {
 
 pub fn send_sms(s: &Sms, message: &str) -> Result<(), String> {
     if s.url.trim().is_empty() {
-        return Err("آدرس پنل پیامکی خالیه".into());
+        return Err(t("آدرس پنل پیامکی خالیه", "The SMS panel address is empty").into());
     }
     let url = fill(s.url.trim(), s.to.trim(), message, url_encode);
     let headers: Vec<(&str, &str)> = s

@@ -1,6 +1,7 @@
 use chrono::{Datelike, NaiveDate};
 use serde::{Deserialize, Serialize};
 
+use crate::i18n::t;
 use crate::jalali;
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -22,6 +23,9 @@ pub struct Person {
     /// Birth year in `calendar`; 0 when unknown.
     pub year: i32,
     pub note: String,
+    /// The person's own number and Telegram username, for greetings.
+    pub phone: String,
+    pub telegram: String,
     /// Small square JPEG, base64; empty = none. Travels with sync.
     pub photo: String,
     /// Milliseconds since the epoch; the newer copy wins during sync.
@@ -42,27 +46,27 @@ fn gregorian_month_len(y: i32, m: u32) -> u32 {
 impl Person {
     pub fn validate(&self) -> Result<(), String> {
         if self.name.trim().is_empty() {
-            return Err("اسم رو وارد کن".into());
+            return Err(t("اسم رو وارد کن", "Enter a name").into());
         }
         if self.photo.len() > 300_000 {
-            return Err("عکس خیلی بزرگه".into());
+            return Err(t("عکس خیلی بزرگه", "The photo is too large").into());
         }
         let max = match (self.calendar, self.month) {
             (Calendar::Jalali, 1..=6) => 31,
             (Calendar::Jalali, 7..=12) => 30,
             (Calendar::Gregorian, 2) => 29,
             (Calendar::Gregorian, 1..=12) => gregorian_month_len(2000, self.month),
-            _ => return Err("ماه نامعتبره".into()),
+            _ => return Err(t("ماه نامعتبره", "Invalid month").into()),
         };
         if self.day < 1 || self.day > max {
-            return Err("روز برای این ماه نامعتبره".into());
+            return Err(t("روز برای این ماه نامعتبره", "Invalid day for this month").into());
         }
         let ok = match self.calendar {
             Calendar::Jalali => self.year == 0 || (1250..=1500).contains(&self.year),
             Calendar::Gregorian => self.year == 0 || (1870..=2120).contains(&self.year),
         };
         if !ok {
-            return Err("سال تولد نامعتبره (یا خالی بذار)".into());
+            return Err(t("سال تولد نامعتبره (یا خالی بذار)", "Invalid birth year (or leave it empty)").into());
         }
         Ok(())
     }
@@ -167,11 +171,13 @@ pub const THEMES: [&str; 5] = ["coral", "ocean", "forest", "violet", "light"];
 pub struct UiPrefs {
     pub theme: String,
     pub sound: bool,
+    /// "fa" or "en".
+    pub lang: String,
 }
 
 impl Default for UiPrefs {
     fn default() -> Self {
-        UiPrefs { theme: THEMES[0].into(), sound: true }
+        UiPrefs { theme: THEMES[0].into(), sound: true, lang: "fa".into() }
     }
 }
 
@@ -182,6 +188,8 @@ pub struct Data {
     pub people: Vec<Person>,
     pub settings: Settings,
     pub sync: SyncConfig,
+    /// Person id to the file name of their birthday song. Stays on this device.
+    pub sounds: std::collections::BTreeMap<String, String>,
     /// Reminders already delivered and birthdays acknowledged.
     pub sent: Vec<String>,
 }

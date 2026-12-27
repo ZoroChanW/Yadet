@@ -1,11 +1,12 @@
 //! Operations shared by both apps. Android reaches them as JSON through JNI.
-use chrono::NaiveDateTime;
+use chrono::{Datelike, NaiveDateTime};
 use serde_json::{json, Value};
 
-use crate::model::{Person, Settings, Sms, Telegram, UiPrefs};
+use crate::i18n::t;
+use crate::model::{Calendar, Person, Settings, Sms, Telegram, UiPrefs};
 use crate::reminder::{self, Reminder, LOCAL, SMS, TELEGRAM};
 use crate::store::{self, Store};
-use crate::{jalali, notify, sync};
+use crate::{backup, jalali, notify, share, sync};
 
 /// Returns the on-device notifications due now and marks them delivered.
 pub fn take_local(store: &Store, now: NaiveDateTime) -> Result<Vec<Reminder>, String> {
@@ -43,7 +44,7 @@ pub fn send_remote(store: &Store, now: NaiveDateTime) -> Result<Vec<String>, Str
         match result {
             Ok(()) => store.update(|d| reminder::mark_sent(d, &r.key, now.date()))?,
             Err(e) => {
-                let name = if channel == TELEGRAM { "تلگرام" } else { "پیامک" };
+                let name = if channel == TELEGRAM { t("تلگرام", "Telegram") } else { t("پیامک", "SMS") };
                 errors.push(format!("{name}: {e}"));
             }
         }
@@ -51,7 +52,9 @@ pub fn send_remote(store: &Store, now: NaiveDateTime) -> Result<Vec<String>, Str
     Ok(errors)
 }
 
-pub const TEST_TEXT: &str = "پیام آزمایشی از «یادت باشه»";
+pub fn test_text() -> &'static str {
+    t("پیام آزمایشی از «یادت باشه»", "Test message from Yadet")
+}
 
 fn arg<T: serde::de::DeserializeOwned>(v: &Value, key: &str) -> Result<T, String> {
     serde_json::from_value(v[key].clone()).map_err(|e| format!("{key}: {e}"))
@@ -73,6 +76,7 @@ fn run(store: &Store, req: &Value) -> Result<Value, String> {
             Value::Null
         }
         "delete_person" => {
+            store::remove_sound(store, &text("id"))?;
             store.update(|d| store::delete(d, &text("id")))?;
             Value::Null
         }
@@ -98,19 +102,48 @@ fn run(store: &Store, req: &Value) -> Result<Value, String> {
         "month" => {
             let d = store.read()?;
             let today = now()?.date();
-            let (ty, tm, _) = jalali::from_gregorian(today);
+            let system = if text("system") == "gregorian" { Calendar::Gregorian } else { Calendar::Jalali };
+            let (ty, tm) = match system {
+                Calendar::Jalali => (jalali::from_gregorian(today).0, jalali::from_gregorian(today).1),
+                Calendar::Gregorian => (today.year(), today.month()),
+            };
             // Zero or missing means the current month.
             let year = req["year"].as_i64().filter(|&y| y != 0).map_or(ty, |y| y as i32);
             let month = req["month"].as_u64().filter(|&m| m != 0).map_or(tm, |m| m as u32);
-            json!(reminder::month_view(&d, year, month, today))
+            json!(reminder::month_view(&d, system, year, month, today))
         }
-        "greeting" => json!(reminder::greeting(&text("name"), store::now_ms() as usize)),
+        "links" => {
+            let d = store.read()?;
+            let id = text("id");
+            let person = d.people.iter().find(|p| p.id == id && !p.deleted);
+            let person = person.cloned().unwrap_or_else(|| Person { name: text("name"), ..Person::default() });
+            json!(share::links(&person, store::now_ms() as usize))
+        }
+        "set_sound" => {
+            store::set_sound(store, &text("id"), &text("path"))?;
+            Value::Null
+        }
+        "remove_sound" => {
+            store::remove_sound(store, &text("id"))?;
+            Value::Null
+        }
+        "sound_path" => json!(store.sound_path(&text("id")).map(|p| p.display().to_string())),
+        "export_backup" => {
+            backup::export(store, &text("password"), &text("path"))?;
+            Value::Null
+        }
+        "import_backup" => json!(backup::import(store, &text("password"), &text("path"))?),
+        "parse_pairing" => {
+            let (code, host) = share::parse_pairing(&text("uri"))
+                .ok_or_else(|| t("این QR برای اتصال نیست", "This is not a pairing QR code").to_string())?;
+            json!({ "code": code, "host": host })
+        }
         "take_local" => json!(take_local(store, now()?)?),
         "send_remote" => json!(send_remote(store, now()?)?),
         "next_wake" => json!(reminder::next_wake(&store.read()?, now()?)),
         "test_telegram" => {
             let t: Telegram = arg(req, "telegram")?;
-            notify::send_telegram(&t, TEST_TEXT)?;
+            notify::send_telegram(&t, test_text())?;
             Value::Null
         }
         "find_chat_id" => {
@@ -119,7 +152,7 @@ fn run(store: &Store, req: &Value) -> Result<Value, String> {
         }
         "test_sms" => {
             let s: Sms = arg(req, "sms")?;
-            notify::send_sms(&s, TEST_TEXT)?;
+            notify::send_sms(&s, test_text())?;
             Value::Null
         }
         "sync" => {
